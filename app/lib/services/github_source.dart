@@ -8,8 +8,8 @@ import 'package:http/http.dart' as http;
 const _releaseRepo = 'jhuebert/MeshCore';
 
 /// One installable asset from a fork release (the repeater's app-slot
-/// `firmware.bin`). `-merged.bin` images are excluded — they contain the
-/// bootloader and must never land in the inactive app slot.
+/// `firmware.bin`). `-merged.bin` and `-seed.bin` images are excluded: they
+/// contain Stage0 or the bootloader and must never land in the app slot.
 class FirmwareAsset {
   const FirmwareAsset({
     required this.name,
@@ -40,14 +40,15 @@ class FirmwareAsset {
   bool get hasSha256 => sha256 != null && sha256!.length == 64;
 
   static final _versionRe = RegExp(r'-v[0-9]');
-  // OTA targets ESP32 dual-app boards: only the raw app-slot .bin is
-  // installable. UF2/zip are for USB flashing; -merged.bin carries the
-  // bootloader and would never land correctly in the inactive slot.
+  // Only the raw app-slot .bin is installable (ESP32 dual-app boards and
+  // nRF52 *_repeater_ota builds). UF2/zip are for USB flashing; -merged.bin
+  // and -seed.bin carry Stage0 or the bootloader and would never land
+  // correctly in the app slot.
   static const _extension = '.bin';
 
   /// Parse an asset name of the form `<env>-v<version>.bin`.
   /// Returns null when it is not a firmware asset at all, is a `-merged.bin`
-  /// (bootloader included) image, or carries the retired `-filter-<sha>` name.
+  /// or `-seed.bin` image, or carries the retired `-filter-<sha>` name.
   static FirmwareAsset? parse({
     required String name,
     required int size,
@@ -55,7 +56,9 @@ class FirmwareAsset {
     String? sha256,
   }) {
     if (!name.endsWith(_extension)) return null;
-    if (name.contains('-merged.')) return null; // never for OTA
+    if (name.contains('-merged.') || name.contains('-seed.')) {
+      return null; // never for OTA
+    }
     if (name.toLowerCase().contains('filter')) return null; // retired naming
     final base = name.substring(0, name.length - _extension.length);
     final match = _versionRe.firstMatch(base);

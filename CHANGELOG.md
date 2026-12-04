@@ -21,6 +21,18 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
   deleted image or used an old version label. Those versions must be
   downloaded again.
 
+### Added
+
+- **nRF52 LoRa OTA support.** nRF52 repeaters running a `*_repeater_ota` build
+  (after the one-time `-seed.zip` USB seed installed with
+  `nrf52_seed_install.py`) now update like ESP32 repeaters: the same op
+  stream, delta compare, staging, apply and verify. nRF52 builds
+  carry no DEFLATE inflater, so the app sends them raw literals and waits
+  longer after apply while Stage0 copies or swaps the image. A repeater with
+  no OTA slot now says so directly instead of reporting a verification
+  failure, and an image larger than the repeater's update slot is refused
+  before arming.
+
 ## [1.1.1] - 2026-11-22
 
 later

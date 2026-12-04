@@ -53,9 +53,29 @@ void main() {
       expect(asset.version, 'v1.18.0-dev.7');
     });
 
-    test('rejects merged images and non-firmware assets', () {
+    test('parses nRF52 OTA app images with the _ota env suffix', () {
+      final dual = FirmwareAsset.parse(
+        name: 'ThinkNode_M3_repeater_ota-v1.18.0-dev.9.bin',
+        size: 1,
+        downloadUrl: '',
+      );
+      expect(dual, isNotNull);
+      expect(dual!.env, 'ThinkNode_M3_repeater_ota');
+      expect(dual.version, 'v1.18.0-dev.9');
+
+      final qspi = FirmwareAsset.parse(
+        name: 'SenseCap_Solar_repeater_ota-v1.18.0-r4.bin',
+        size: 1,
+        downloadUrl: '',
+      );
+      expect(qspi, isNotNull);
+      expect(qspi!.env, 'SenseCap_Solar_repeater_ota');
+    });
+
+    test('rejects merged, seed, and non-firmware assets', () {
       for (final name in [
         'Xiao_S3_WIO_repeater-v1.18.0-r4-merged.bin',
+        'Xiao_S3_WIO_repeater-v1.18.0-r4-seed.bin',
         'Xiao_S3_WIO_repeater-v1.18.0-r4.uf2',
         'Xiao_S3_WIO_repeater-v1.18.0-r4.zip',
         'Xiao_S3_WIO_repeater-v1.18.0-r4-filter-d1ebd2f.bin',
@@ -82,10 +102,10 @@ void main() {
           prerelease: false,
           publishedAt: '2026-11-12T20:17:54Z',
           assets: [
-            _asset('Xiao_S3_WIO_repeater-v1.18.0-r4.bin',
-                image.length, 'v1.18.0-r4'),
-            _asset('Xiao_S3_WIO_repeater-v1.18.0-r4-merged.bin',
-                9000000, 'v1.18.0-r4'),
+            _asset('Xiao_S3_WIO_repeater-v1.18.0-r4.bin', image.length,
+                'v1.18.0-r4'),
+            _asset('Xiao_S3_WIO_repeater-v1.18.0-r4-merged.bin', 9000000,
+                'v1.18.0-r4'),
             _asset('SHA256SUMS.txt', 10, 'v1.18.0-r4'),
           ],
         ),
@@ -94,13 +114,12 @@ void main() {
           prerelease: true,
           publishedAt: '2026-11-10T19:16:00Z',
           assets: [
-            _asset('RAK_4631_repeater-v1.18.0-dev.7.bin',
-                image.length, 'v1.18.0-dev.7'),
+            _asset('RAK_4631_repeater-v1.18.0-dev.7.bin', image.length,
+                'v1.18.0-dev.7'),
           ],
         ),
       ]);
-      final sums =
-          '$imageSha  Xiao_S3_WIO_repeater-v1.18.0-r4.bin\n';
+      final sums = '$imageSha  Xiao_S3_WIO_repeater-v1.18.0-r4.bin\n';
 
       final source = GitHubSource(
         fetchJson: (url) async => jsonDecode(releasesJson),
@@ -116,14 +135,12 @@ void main() {
       expect(catalog.sumsAvailable, isTrue);
       expect(catalog.releases, hasLength(2));
 
-      final stable =
-          catalog.releases.firstWhere((r) => r.tag == 'v1.18.0-r4');
+      final stable = catalog.releases.firstWhere((r) => r.tag == 'v1.18.0-r4');
       expect(stable.appImages, hasLength(1)); // merged image excluded
       expect(stable.appImages.single.sha256, imageSha);
       expect(stable.isDevTrack, isFalse);
 
-      final dev =
-          catalog.releases.firstWhere((r) => r.tag == 'v1.18.0-dev.7');
+      final dev = catalog.releases.firstWhere((r) => r.tag == 'v1.18.0-dev.7');
       expect(dev.isDevTrack, isTrue);
       expect(dev.appImages.single.env, 'RAK_4631_repeater');
     });
@@ -216,8 +233,8 @@ void main() {
           prerelease: false,
           publishedAt: '2026-11-12T20:17:54Z',
           assets: [
-            _asset('Xiao_S3_WIO_repeater-v1.18.0-r4.bin',
-                image.length, 'v1.18.0-r4'),
+            _asset('Xiao_S3_WIO_repeater-v1.18.0-r4.bin', image.length,
+                'v1.18.0-r4'),
           ],
         ),
       ]);
@@ -250,8 +267,7 @@ void main() {
           prerelease: false,
           publishedAt: '2026-11-12T20:17:54Z',
           assets: [
-            _asset('Xiao_S3_WIO_repeater-v1.18.0-r4.bin', 1,
-                'v1.18.0-r4'),
+            _asset('Xiao_S3_WIO_repeater-v1.18.0-r4.bin', 1, 'v1.18.0-r4'),
           ],
         ),
       ]);
