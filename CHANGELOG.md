@@ -6,6 +6,10 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-05
+
+later
+
 ### Changed
 
 - **The verify step waits through the nRF52 watchdog rollback.** A new image
