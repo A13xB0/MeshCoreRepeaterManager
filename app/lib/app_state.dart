@@ -320,6 +320,17 @@ class AppState extends ChangeNotifier {
   /// already saved on this device. Persisted, because the field is exactly
   /// where the setting matters (no signal, app restarted).
   bool offlineMode = false;
+
+  /// Public keys (lowercase hex) of starred repeaters. Starred repeaters are
+  /// listed first on the repeater step.
+  Set<String> favourites = {};
+
+  bool isFavourite(Contact c) =>
+      favourites.contains(c.publicKeyHex.toLowerCase());
+
+  /// [list] with starred contacts first, each group in its original order.
+  List<Contact> favouritesFirst(List<Contact> list) =>
+      [...list.where(isFavourite), ...list.where((c) => !isFavourite(c))];
   File? _settingsFile;
 
   /// The release currently being saved for offline use (a second save waits).
@@ -487,6 +498,13 @@ class AppState extends ChangeNotifier {
       if (await _settingsFile!.exists()) {
         final decoded = jsonDecode(await _settingsFile!.readAsString());
         if (decoded is Map && decoded['offline'] == true) offlineMode = true;
+        final starred = decoded is Map ? decoded['favourites'] : null;
+        if (starred is List) {
+          favourites = {
+            for (final k in starred)
+              if (k is String && RegExp(r'^[0-9a-f]{64}$').hasMatch(k)) k
+          };
+        }
       }
     } catch (_) {
       // Settings are a convenience; a read failure must not stop the app.
@@ -512,16 +530,35 @@ class AppState extends ChangeNotifier {
     if (offlineMode == value) return;
     offlineMode = value;
     notifyListeners();
+    await _writeSettings();
+    if (!offlineMode && catalog == null) unawaited(loadCatalog());
+  }
+
+  /// Star or unstar a repeater.
+  Future<void> toggleFavourite(Contact c) async {
+    final key = c.publicKeyHex.toLowerCase();
+    favourites = {...favourites};
+    if (!favourites.remove(key)) favourites.add(key);
+    notifyListeners();
+    await _writeSettings();
+  }
+
+  /// Every persisted setting, written together so one switch never drops
+  /// another.
+  Map<String, Object?> _settingsJson() => {
+        'offline': offlineMode,
+        'favourites': favourites.toList()..sort(),
+      };
+
+  Future<void> _writeSettings() async {
     try {
       final file = _settingsFile;
       if (file != null) {
-        await file.writeAsString(jsonEncode({'offline': offlineMode}),
-            flush: true);
+        await file.writeAsString(jsonEncode(_settingsJson()), flush: true);
       }
     } catch (_) {
-      // Best effort: the switch still works for this session.
+      // Best effort: the setting still works for this session.
     }
-    if (!offlineMode && catalog == null) unawaited(loadCatalog());
   }
 
   // ---------------- connection ----------------

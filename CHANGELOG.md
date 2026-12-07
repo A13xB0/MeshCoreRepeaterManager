@@ -6,6 +6,11 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 
 ## [Unreleased]
 
+### Added
+
+- **Favourites.** A star on each repeater on the repeater step. Starred
+  repeaters are listed first and remembered between launches.
+
 ## [1.3.0] - 2026-12-08
 
 later
