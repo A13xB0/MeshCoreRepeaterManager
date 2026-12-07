@@ -704,6 +704,9 @@ class AppState extends ChangeNotifier {
         probeError = 'This firmware does not speak the ota CLI. '
             'A WiFi update may still be available for ESP32 boards.';
       } else {
+        if (nodeStatus!.state == OtaPhase.unsupported) {
+          probeError = otaUnsupportedSlotMessage;
+        }
         // The radio facts are only needed for the off-mesh transfer options;
         // old firmware answers neither, and neither query makes the probe fail.
         final radio = await _cliQuiet(t, 'get radio');
@@ -1701,7 +1704,7 @@ class AppState extends ChangeNotifier {
       // The codec mask says what the node can actually inflate. Nodes that
       // do not advertise DEFLATE get raw literals instead of a stream they
       // would refuse at staging.
-      final canCompress = caps == null || caps.supportsCodec(otaCodecDeflate);
+      final canCompress = supportsDeflate(caps);
       final ops = resume == null
           ? (canCompress ? compressLiteralRuns(diff!.ops) : diff!.ops)
           : const <DeltaOp>[];
@@ -2308,15 +2311,18 @@ class AppState extends ChangeNotifier {
       if (!acknowledged) {
         await Future<void>.delayed(const Duration(seconds: 8));
       }
+      // A hung image gets three 60 s trial boots under the nRF52 hardware
+      // watchdog before Stage0 restores the previous image. Wait the whole
+      // window so the rollback is reported, not an unknown outcome. A lost
+      // apply reply resolves sooner whenever the node still reports the
+      // staged slot, so this cap only matters while the node is unreachable.
       final outcome = await flow.awaitApplyOutcome(
         t,
         adminPassword,
         expectedVersion,
         expectedImageSha256: expectedSha,
         expectedSize: expectedSize,
-        timeout: acknowledged
-            ? const Duration(seconds: 120)
-            : const Duration(seconds: 25),
+        timeout: const Duration(seconds: 300),
       );
       applyOutcome = outcome;
       if (outcome == ApplyOutcome.verified) {

@@ -25,8 +25,17 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
   and says plainly that the hash is unavailable. Roll back is hidden for WiFi
   uploads because there is no verified spare slot.
 
+## [1.2.0] - 2026-12-05
+
+later
+
 ### Changed
 
+- **The verify step waits through the nRF52 watchdog rollback.** A new image
+  that hangs is reset by the hardware watchdog three times, 60 seconds apart,
+  before Stage0 restores the previous image. The app now polls for up to five
+  minutes instead of three, so a hung image is reported as a rollback rather
+  than an unknown outcome. ESP32 timing is unchanged.
 - **The app now uses the fork's new firmware release names.** Versions are
   listed as `v<version>` instead of `filter-v<version>`, and release assets are
   named `<env>-v<version>.bin` without the old `-filter-<sha>` suffix. Old
@@ -39,6 +48,18 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
   setting are kept. A saved update is discarded only if it pointed at a
   deleted image or used an old version label. Those versions must be
   downloaded again.
+
+### Added
+
+- **nRF52 LoRa OTA support.** nRF52 repeaters running a `*_repeater_ota` build
+  (after the one-time `-seed.zip` USB seed installed with
+  `nrf52_seed_install.py`) now update like ESP32 repeaters: the same op
+  stream, delta compare, staging, apply and verify. nRF52 builds
+  carry no DEFLATE inflater, so the app sends them raw literals and waits
+  longer after apply while Stage0 copies or swaps the image. A repeater with
+  no OTA slot now says so directly instead of reporting a verification
+  failure, and an image larger than the repeater's update slot is refused
+  before arming.
 
 ## [1.1.1] - 2026-11-22
 
