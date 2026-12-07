@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../app_state.dart';
 import '../theme.dart';
+import '../widgets/path_hash_banner.dart';
 import '../widgets/wizard.dart';
 import 'login_screen.dart';
 
@@ -77,6 +78,7 @@ class _TargetScreenState extends State<TargetScreen> {
     return ListView(
       padding: const EdgeInsets.only(bottom: 16),
       children: [
+        const PathHashBanner(),
         if (app.contactsLoading)
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
