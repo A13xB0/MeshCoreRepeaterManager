@@ -43,6 +43,8 @@ class _FloodScopeFieldState extends State<FloodScopeField> {
     return Card(
       child: ExpansionTile(
         initiallyExpanded: app.floodScope.isNotEmpty,
+        shape: const Border(),
+        collapsedShape: const Border(),
         leading: const Icon(Icons.travel_explore, color: OtaTheme.accent),
         title: const Text('Flood scope', style: TextStyle(fontSize: 14)),
         subtitle: Text(

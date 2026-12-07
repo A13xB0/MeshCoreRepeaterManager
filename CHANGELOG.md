@@ -8,6 +8,17 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 
 ### Added
 
+- **Searchable, sorted board pickers.** The dialogs that ask which image to
+  install on an unrecognized repeater board, and which board a generic image
+  is for, now list the boards alphabetically and carry a search bar. Typing
+  narrows the list to the boards whose name contains the text, ignoring case.
+- **Flood scope (opt-in).** A region on the sign-in step (e.g. `sco`) that
+  the app scopes its own floods to. Meshes whose repeaters refuse unscoped
+  floods (`region denyf *`) drop a sign-in with no saved route at the first
+  hop. The scope is applied only around the app's flooded requests and the
+  companion is put back to its default scope afterwards. Blank keeps today's
+  behaviour.
+
 ### Changed
 
 - **LoRa transfers ease off under loss and speed back up when it clears.**
@@ -43,7 +54,6 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 - **The transfer log is easier to read and can be copied.** The Transfer
   screen's log now uses a larger, whole-number font size so the text renders
   crisply, and its lines can be selected and copied on every platform.
-
 
 ## [1.3.0] - 2026-12-08
 
