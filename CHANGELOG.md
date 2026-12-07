@@ -12,6 +12,8 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
   install on an unrecognized repeater board, and which board a generic image
   is for, now list the boards alphabetically and carry a search bar. Typing
   narrows the list to the boards whose name contains the text, ignoring case.
+- **Favourites.** A star on each repeater on the repeater step. Starred
+  repeaters are listed first and remembered between launches.
 
 ### Changed
 
