@@ -648,6 +648,11 @@ class TcpDeviceLink implements RadioLink {
   }
 
   @override
+  Future<void> setFloodScope(List<int>? key) async {
+    await _requestOk(DeviceFrames.setFloodScope(key));
+  }
+
+  @override
   Future<BatteryReading?> battery() async {
     try {
       final frame = await _request(

@@ -340,6 +340,11 @@ class AppState extends ChangeNotifier {
   /// already saved on this device. Persisted, because the field is exactly
   /// where the setting matters (no signal, app restarted).
   bool offlineMode = false;
+
+  /// Opt-in: a region (e.g. `sco`) the app scopes its own floods to, for
+  /// meshes whose repeaters refuse unscoped floods (`region denyf *`).
+  /// Empty leaves the companion's scope alone.
+  String floodScope = '';
   File? _settingsFile;
 
   /// The release currently being saved for offline use (a second save waits).
@@ -507,6 +512,8 @@ class AppState extends ChangeNotifier {
       if (await _settingsFile!.exists()) {
         final decoded = jsonDecode(await _settingsFile!.readAsString());
         if (decoded is Map && decoded['offline'] == true) offlineMode = true;
+        final scope = decoded is Map ? decoded['floodScope'] : null;
+        if (scope is String && validFloodScope(scope)) floodScope = scope;
       }
     } catch (_) {
       // Settings are a convenience; a read failure must not stop the app.
@@ -532,16 +539,66 @@ class AppState extends ChangeNotifier {
     if (offlineMode == value) return;
     offlineMode = value;
     notifyListeners();
+    await _writeSettings();
+    if (!offlineMode && catalog == null) unawaited(loadCatalog());
+  }
+
+  /// A region name: letters, digits and dashes, with an optional leading `#`.
+  static bool validFloodScope(String value) =>
+      RegExp(r'^#?[A-Za-z0-9-]{1,30}$').hasMatch(value.trim());
+
+  /// Set the flood scope region. Empty turns scoping off. Returns false (and
+  /// keeps the old value) when [value] is not a region name.
+  Future<bool> setFloodScope(String value) async {
+    final v = value.trim().replaceFirst(RegExp(r'^#'), '').toLowerCase();
+    if (v.isNotEmpty && !validFloodScope(v)) return false;
+    if (v == floodScope) return true;
+    floodScope = v;
+    notifyListeners();
+    await _writeSettings();
+    return true;
+  }
+
+  /// Run [action] with the companion's floods scoped to [floodScope], then
+  /// reset the companion to its default scope. Does nothing extra when no
+  /// region is set or [floods] is false (the request goes direct).
+  Future<T> _withFloodScope<T>(bool floods, Future<T> Function() action) async {
+    final link = _link;
+    if (!floods || floodScope.isEmpty || link == null) return action();
+    try {
+      await link.setFloodScope(floodScopeKeyFor(floodScope));
+      log_('floods scoped to #$floodScope');
+    } catch (e) {
+      log_('could not scope floods to #$floodScope: $e');
+      return action();
+    }
+    try {
+      return await action();
+    } finally {
+      try {
+        await link.setFloodScope(null);
+      } catch (_) {
+        // The companion keeps the scope until it reconnects; harmless.
+      }
+    }
+  }
+
+  /// Every persisted setting, written together so one switch never drops
+  /// another.
+  Map<String, Object?> _settingsJson() => {
+        'offline': offlineMode,
+        'floodScope': floodScope,
+      };
+
+  Future<void> _writeSettings() async {
     try {
       final file = _settingsFile;
       if (file != null) {
-        await file.writeAsString(jsonEncode({'offline': offlineMode}),
-            flush: true);
+        await file.writeAsString(jsonEncode(_settingsJson()), flush: true);
       }
     } catch (_) {
-      // Best effort: the switch still works for this session.
+      // Best effort: the setting still works for this session.
     }
-    if (!offlineMode && catalog == null) unawaited(loadCatalog());
   }
 
   // ---------------- connection ----------------
@@ -823,7 +880,9 @@ class AppState extends ChangeNotifier {
     probeError = null;
     notifyListeners();
     try {
-      final status = await flow.probe(t, secret);
+      // With no saved route the sign-in floods: scope it if a region is set.
+      final status = await _withFloodScope(
+          !t.hasDirectRoute, () => flow.probe(t, secret));
       nodeStatus = status;
       // The handshake confirms the node's board and capabilities, but a node
       // without it can still take a WiFi update.
