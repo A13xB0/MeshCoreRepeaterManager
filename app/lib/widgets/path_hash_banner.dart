@@ -36,7 +36,8 @@ class _PathHashBannerState extends State<PathHashBanner> {
     final app = context.watch<AppState>();
     if (app.companionPathHashMode != 0) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      // The card theme already insets cards to line up with the list.
+      padding: const EdgeInsets.only(top: 4),
       child: Card(
         child: Padding(
           padding: const EdgeInsets.all(14),

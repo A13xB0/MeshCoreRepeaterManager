@@ -8,6 +8,16 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 
 ### Added
 
+- **Searchable, sorted board pickers.** The dialogs that ask which image to
+  install on an unrecognized repeater board, and which board a generic image
+  is for, now list the boards alphabetically and carry a search bar. Typing
+  narrows the list to the boards whose name contains the text, ignoring case.
+- **Path hash size.** The connected card shows the companion's path hash
+  size, and the repeater step warns when it is 1-byte, with a button to
+  switch the companion to 3-byte. Routes learned from 1-byte floods are
+  ambiguous, and repeaters that filter 1-byte paths drop every packet sent
+  on them. Nothing changes unless the button is pressed.
+
 ### Changed
 
 - **LoRa transfers ease off under loss and speed back up when it clears.**
@@ -43,7 +53,6 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 - **The transfer log is easier to read and can be copied.** The Transfer
   screen's log now uses a larger, whole-number font size so the text renders
   crisply, and its lines can be selected and copied on every platform.
-
 
 ## [1.3.0] - 2026-12-08
 
