@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/flood_scope_field.dart';
 import '../widgets/wizard.dart';
 import 'firmware_screen.dart';
 
@@ -110,6 +111,11 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
           ],
+          if (status == null)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: FloodScopeField(),
+            ),
           if (app.probeError != null) ErrorBanner(app.probeError!),
           if (status == null && app.boardReply != null)
             InfoRow(label: 'Board', value: app.boardReply!, mono: false),

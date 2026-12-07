@@ -6,6 +6,15 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 
 ## [Unreleased]
 
+### Added
+
+- **Flood scope (opt-in).** A region on the sign-in step (e.g. `sco`) that
+  the app scopes its own floods to. Meshes whose repeaters refuse unscoped
+  floods (`region denyf *`) drop a sign-in with no saved route at the first
+  hop. The scope is applied only around the app's flooded requests and the
+  companion is put back to its default scope afterwards. Blank keeps today's
+  behaviour.
+
 ## [1.3.0] - 2026-12-08
 
 later
