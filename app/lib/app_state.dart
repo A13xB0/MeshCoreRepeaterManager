@@ -222,6 +222,9 @@ class AppState extends ChangeNotifier {
   String? radio2Status;
 
   bool probing = false;
+
+  /// True while [findNewRoute] clears the saved route and signs in by flood.
+  bool findingRoute = false;
   String? probeError;
 
   bool get otaSupported => nodeStatus != null;
@@ -889,6 +892,49 @@ class AppState extends ChangeNotifier {
       probeError = '$e';
     } finally {
       probing = false;
+      notifyListeners();
+    }
+  }
+
+  /// Clear the companion's saved route to the target and sign in again by
+  /// flood.
+  ///
+  /// A repeater answers a direct sign-in on the route it last learned back
+  /// to this companion. When a relay on that route has gone (moved, switched
+  /// off, renamed), every reply is lost and sign-in times out even though the
+  /// request arrives. A flood sign-in makes the repeater forget that route
+  /// and send a fresh one back with its reply, and the companion learns the
+  /// route to the repeater from it. Costs one flooded request.
+  Future<void> findNewRoute() async {
+    final t = target;
+    final link = _link;
+    if (t == null || link == null || probing) return;
+    findingRoute = true;
+    notifyListeners();
+    try {
+      log_('clearing the saved route to ${t.name} and signing in by flood');
+      await link.setContactPath(t, path: const [], encodedPathLen: -1);
+      t
+        ..outPathLen = -1
+        ..outPath = Uint8List(0);
+      manualRoutePath = '';
+      await probe();
+      // Pick up the route the companion learned from the reply.
+      await _refreshContacts();
+      final learned = _contactFor(t.publicKeyHex);
+      if (learned != null) {
+        t
+          ..outPathLen = learned.outPathLen
+          ..outPath = learned.outPath;
+        log_(learned.hasDirectRoute
+            ? 'new route to ${t.name}: '
+                '${PathUtils.getHashCount(learned.outPathLen)} hop(s)'
+            : 'no route learned to ${t.name} yet');
+      }
+    } catch (e) {
+      probeError = 'Could not clear the saved route: $e';
+    } finally {
+      findingRoute = false;
       notifyListeners();
     }
   }

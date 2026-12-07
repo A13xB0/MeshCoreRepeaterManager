@@ -12,6 +12,12 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
   install on an unrecognized repeater board, and which board a generic image
   is for, now list the boards alphabetically and carry a search bar. Typing
   narrows the list to the boards whose name contains the text, ignoring case.
+- **Find a new route.** After a sign-in gets no answer, the sign-in step
+  offers to clear the companion's saved route and sign in by flood. A
+  repeater replies on the route it last learned back to this companion; when
+  a relay on it has gone, every reply is lost. The flood sign-in makes it
+  learn a fresh route, and the companion learns one to it. The step now also
+  shows the saved route.
 
 ### Changed
 
