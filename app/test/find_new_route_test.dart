@@ -140,4 +140,23 @@ void main() {
     expect(app.target!.hasDirectRoute, isTrue);
     expect(app.target!.outPath.first, 0x02);
   });
+
+  test('with a flood scope set, the route search floods inside the region',
+      () async {
+    final companion = _Companion(
+      _node(hops: 1, firstHop: 0xC8),
+      _node(hops: 1, firstHop: 0x02),
+    );
+    await companion.boot();
+    final app = AppState()..tcpLinkFactory = (_, __) => companion.link;
+    await app.connectTcp(host: 'companion', port: 5000);
+    await app.setFloodScope('sco');
+    app.selectTarget(app.contacts.single);
+
+    await app.findNewRoute();
+
+    expect(app.nodeStatus, isNotNull);
+    expect(companion.link.floodScopes, [floodScopeKeyFor('sco'), null]);
+    expect(app.target!.outPath.first, 0x02);
+  });
 }
