@@ -5,7 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:meshcore_repeater_manager/app_state.dart';
 import 'package:meshcore_repeater_manager/screens/radio_settings_screen.dart';
+import 'package:meshcore_repeater_manager/services/firmware_library.dart';
 import 'package:meshcore_repeater_manager/services/radio_plan.dart';
+import 'package:meshcore_repeater_manager/services/wifi_status.dart';
+import 'package:ota_core/ota_core.dart';
 
 import 'support.dart';
 
@@ -239,5 +242,136 @@ void main() {
         find.textContaining(
             'radio2 is paused while the private channel is in use'),
         findsOneWidget);
+  });
+
+  testWidgets('WiFi options stay hidden on an unsupported repeater',
+      (tester) async {
+    _bigView(tester);
+    final app = _app();
+    await tester.pumpWidget(wrap(app, const RadioSettingsScreen()));
+    await tester.pump();
+
+    expect(find.textContaining('Over WiFi'), findsNothing);
+    expect(find.text('Download on the repeater'), findsNothing);
+    expect(find.text('Over the mesh'), findsOneWidget);
+  });
+
+  testWidgets('a stock repeater offers only its WiFi page', (tester) async {
+    _bigView(tester);
+    final app = _app();
+    app.wifiOnlyMode = true;
+    app.stockBoardEnvironment = 'Xiao_S3_WIO_repeater_observer';
+    await tester.pumpWidget(wrap(app, const RadioSettingsScreen()));
+    await tester.pump();
+
+    expect(find.text('Over the mesh'), findsNothing);
+    expect(find.text('Over WiFi, repeater hotspot'), findsOneWidget);
+    expect(find.text('Download on the repeater'), findsNothing);
+    await tester.tap(find.text('Review'));
+    await tester.pumpAndSettle();
+    expect(app.otaMethod, OtaMethod.wifi);
+  });
+
+  testWidgets('a non-ESP32 fork repeater hides the WiFi paths', (tester) async {
+    _bigView(tester);
+    final app = _app();
+    const env = 't1000e_repeater_ota';
+    app.catalog = catalog([
+      release('v1.19.0', images: [asset(env, 'v1.19.0')]),
+    ]);
+    app.nodeInfo = nodeInfo(
+        targetId: targetIdForEnvironment(env),
+        slotSize: 393216,
+        features: otaFeatDelta | otaFeatApply | otaFeatBlockHash);
+    await tester.pumpWidget(wrap(app, const RadioSettingsScreen()));
+    await tester.pump();
+
+    expect(find.textContaining('Over WiFi'), findsNothing);
+    expect(find.text('Download on the repeater'), findsNothing);
+    expect(find.text('Over the mesh'), findsOneWidget);
+  });
+
+  testWidgets('an observer sees one WiFi path and the online option',
+      (tester) async {
+    _bigView(tester);
+    final app = _app();
+    app.nodeInfo = nodeInfo(
+        features: otaFeatDelta |
+            otaFeatApply |
+            otaFeatBlockHash |
+            otaFeatOnlineFetch);
+    app.wifiLink = WifiLinkState.disconnected;
+    await tester.pumpWidget(wrap(app, const RadioSettingsScreen()));
+    await tester.pump();
+
+    expect(find.text('Over WiFi, repeater hotspot'), findsOneWidget);
+    expect(find.text('Download on the repeater'), findsOneWidget);
+    await tester.tap(find.text('Download on the repeater'));
+    await tester.tap(find.text('Review'));
+    await tester.pumpAndSettle();
+    expect(app.otaMethod, OtaMethod.onlineFetch);
+  });
+
+  testWidgets('a manually imported image hides the online option',
+      (tester) async {
+    _bigView(tester);
+    final app = _app();
+    app.nodeInfo = nodeInfo(
+        features: otaFeatDelta |
+            otaFeatApply |
+            otaFeatBlockHash |
+            otaFeatOnlineFetch);
+    app.selectedLibraryEntry = LibraryEntry(
+      id: 'import',
+      fileName: 'custom.bin',
+      env: 'xiao_s3_wio',
+      version: 'v1.0.0',
+      origin: 'import',
+      size: 64,
+      sha256: '00' * 32,
+      added: DateTime(2026, 1, 1),
+    );
+    // A stale online-fetch choice from a prior selection must fall back too.
+    app.otaMethod = OtaMethod.onlineFetch;
+    await tester.pumpWidget(wrap(app, const RadioSettingsScreen()));
+    await tester.pump();
+
+    expect(find.text('Download on the repeater'), findsNothing);
+    // The WiFi path is still offered; only the repeater-download path needs
+    // a published release.
+    expect(find.textContaining('Over WiFi'), findsOneWidget);
+  });
+
+  testWidgets('a connected observer offers the LAN path instead of hotspot',
+      (tester) async {
+    _bigView(tester);
+    final app = _app();
+    app.nodeInfo = nodeInfo(
+        features: otaFeatDelta |
+            otaFeatApply |
+            otaFeatBlockHash |
+            otaFeatOnlineFetch);
+    app.wifiLink = WifiLinkState.connected;
+    await tester.pumpWidget(wrap(app, const RadioSettingsScreen()));
+    await tester.pump();
+
+    expect(find.text('Over WiFi, your network'), findsOneWidget);
+    expect(find.text('Over WiFi, repeater hotspot'), findsNothing);
+  });
+
+  testWidgets('a WiFi choice bypasses an invalid radio plan', (tester) async {
+    _bigView(tester);
+    final app = _app(mode: RadioMode.radio2);
+    app.radioPlan = RadioPlan(mode: RadioMode.radio2, preset: _live);
+    app.nodeInfo = nodeInfo();
+    await tester.pumpWidget(wrap(app, const RadioSettingsScreen()));
+    await tester.pump();
+
+    expect(find.widgetWithText(FilledButton, 'Review'), findsOneWidget);
+    await tester.tap(find.text('Over WiFi, repeater hotspot'));
+    await tester.pump();
+    final review = tester
+        .widget<FilledButton>(find.widgetWithText(FilledButton, 'Review'));
+    expect(review.onPressed, isNotNull);
   });
 }

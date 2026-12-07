@@ -6,8 +6,75 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 
 ## [Unreleased]
 
+### Added
+
+- **WiFi update methods on the Radio step.** An operator can now send the
+  chosen image through the repeater's built-in update page instead of over
+  LoRa. The app chooses between the repeater's `MeshCore-OTA` hotspot and the
+  repeater's own WiFi network from read-only answers, before starting the page.
+  The hotspot path also works on stock ESP32 repeaters, so a fork can be
+  installed without a site visit. Joining the hotspot takes a phone off its
+  own WiFi, so that path uses the Bluetooth companion; the app keeps a
+  healthy link through the switch. The update page has no password, so only
+  use it on a network you trust.
+- **Direct download on observer repeaters.** Observer builds can fetch the
+  chosen release themselves from the internet using its version and SHA-256.
+  No image upload is needed; the repeater verifies the download and waits for
+  the usual Commit update step. The option appears only when the repeater
+  reports the feature and the selected release matches its build.
+- **Honest verification for stock WiFi updates.** Stock firmware cannot report
+  an image hash, so a WiFi update to a stock repeater reports a version match
+  and says plainly that the hash is unavailable. Roll back is hidden for WiFi
+  uploads because there is no verified spare slot.
+- **Fork WiFi updates reuse the LoRa OTA pipeline.** When a fork repeater
+  advertises WiFi OTA ops, the app prefers the verified LoRa op stream over
+  WiFi (stage, transfer, verify, Commit) over the stock update page. The
+  stock page stays as the fallback for older firmware and for stock
+  repeaters, and the transfer resumes from the firmware watermark when the
+  link drops. On Android the app joins the `MeshCore-OTA` hotspot through
+  the system confirm dialog instead of asking for manual settings steps; on
+  desktop it tries the platform network tool, and anywhere else it falls
+  back to manual join.
+
 ### Fixed
 
+- **A WiFi ops update now survives a dropped reply.** A stalled window is
+  resent instead of ending the transfer, and Retry re-enters a staging of the
+  same image rather than aborting it, so the transfer continues from the
+  repeater's watermark. A raw timeout now shows as a normal WiFi OTA failure.
+  Each POST now uses the firmware's full 2 KB batch instead of four frames, so
+  the same transfer needs fewer round trips.
+- **A WiFi page upload no longer fails when the repeater reboots before
+  replying.** Once the image is sent, the lost reply is treated as an unknown
+  outcome and the version and hash read after the reboot decide success, so a
+  completed update is not reported as an error.
+- **The hotspot path is chosen from the address the repeater returns.** A
+  repeater with stored WiFi credentials that falls back to its `MeshCore-OTA`
+  hotspot is now recognized and joined, and a `(not set)` SSID reply is no
+  longer mistaken for a configured network.
+- **Contact loading is visible and retryable.** The Connect and Repeater
+  steps show a progress bar while the companion's contact list arrives, a
+  failed fetch offers Reload contacts instead of an empty list, and a BLE
+  fetch waits long enough for a large list.
+- **The hotspot join waits for the nearby-devices permission.** The join now
+  continues into the network dialog after the permission is granted instead
+  of reporting a refusal on the first attempt; an unavailable network is
+  reported as `MeshCore-OTA` not found.
+- **Download on the repeater is hidden for a manually imported image.** That
+  path asks the repeater to fetch a published release, so it is offered only
+  for release images, not local `.bin` imports.
+- **WiFi options are hidden on non-ESP32 fork repeaters.** An OTA slot alone
+  is not proof of a WiFi radio; nRF52/STM32/RP2040 builds (including the
+  T1000-E) no longer offer the hotspot/page path, and the stock board matcher
+  excludes those environments.
+- **A stock repeater offers only its WiFi page.** A stock build has no LoRa
+  OTA CLI, so the Radio step no longer shows the mesh method and starts on the
+  WiFi page.
+- **The hotspot network is released after an update.** The app unbinds the
+  local-only AP when the page or ops update finishes, so GitHub and asset
+  lookups work again without restarting the app.
+- **The selected firmware is highlighted consistently.** An imported image
+  now shows the same check and highlight as a version row.
 - **Slow narrow presets and multi-hop routes now wait long enough.** Sign-in,
   the capability check, the image comparison, and the transfer derive their
   timeouts and spacing from the radio airtime and the stored route's hop
