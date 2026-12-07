@@ -10,3 +10,4 @@ export 'src/node_status.dart';
 export 'src/block_hash.dart';
 export 'src/remote_diff.dart';
 export 'src/transfer.dart';
+export 'src/link_timing.dart';

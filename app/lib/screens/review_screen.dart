@@ -78,6 +78,23 @@ class ReviewScreen extends StatelessWidget {
                     TextStyle(color: OtaTheme.warn, fontSize: 12, height: 1.45),
               ),
             ),
+          if (plan.mode == RadioMode.liveMesh)
+            SwitchListTile(
+              dense: true,
+              title: const Text('Pace to the route'),
+              subtitle: Text(
+                app.routeTiming
+                    ? 'Spacing, batch size and timeouts follow the preset and '
+                        'the number of relays. Slower, but gets through on '
+                        'slow presets over relays.'
+                    : 'Off: fixed timings, best for fast presets and nodes '
+                        'one hop away. Turn on if updates stall over relays.',
+                style: const TextStyle(
+                    color: OtaTheme.textMuted, fontSize: 11, height: 1.4),
+              ),
+              value: app.routeTiming,
+              onChanged: app.setRouteTiming,
+            ),
           const SectionHeader('Warnings'),
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),

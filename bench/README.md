@@ -55,6 +55,11 @@ between queued writes; default is airtime-derived from the companion's radio
 config, matching the app — pass an explicit value to override), `--port`,
 `--contact`.
 
+`--timing route` paces the transfer like the app's "Pace to the route"
+option: spacing, window and ask timeout come from the preset and the number of
+relays on the route (`--path`, or the companion's stored route). It overrides
+`--window` and the default spacing; an explicit `--spacing` still wins.
+
 `--contact` accepts a case-insensitive name substring or a public key prefix,
 which matters when two bench nodes advertise the same name.
 

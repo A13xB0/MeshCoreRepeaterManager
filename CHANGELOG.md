@@ -6,6 +6,14 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 
 ## [Unreleased]
 
+### Added
+
+- **Pace to the route (opt-in).** A switch on the review step sizes op
+  spacing, batch size and reply timeouts to the LoRa preset and the number of
+  relays. Fixed timings only hold on fast presets one hop away: on UK Narrow
+  (one op is about 1.7 s on air) updates over relays stalled. Off by default;
+  zero-hop timings are unchanged either way. The bench gets `--timing route`.
+
 ## [1.2.0] - 2026-12-05
 
 later

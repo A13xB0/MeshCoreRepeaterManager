@@ -182,6 +182,10 @@ class AppState extends ChangeNotifier {
   /// already saved on this device. Persisted, because the field is exactly
   /// where the setting matters (no signal, app restarted).
   bool offlineMode = false;
+
+  /// Opt-in: pace transfers and size reply timeouts to the LoRa preset and
+  /// the number of relays (UpdateFlow.routeTiming). Off by default.
+  bool routeTiming = false;
   File? _settingsFile;
 
   /// The release currently being saved for offline use (a second save waits).
@@ -349,6 +353,9 @@ class AppState extends ChangeNotifier {
       if (await _settingsFile!.exists()) {
         final decoded = jsonDecode(await _settingsFile!.readAsString());
         if (decoded is Map && decoded['offline'] == true) offlineMode = true;
+        if (decoded is Map && decoded['routeTiming'] == true) {
+          routeTiming = true;
+        }
       }
     } catch (_) {
       // Settings are a convenience; a read failure must not stop the app.
@@ -374,16 +381,34 @@ class AppState extends ChangeNotifier {
     if (offlineMode == value) return;
     offlineMode = value;
     notifyListeners();
+    await _writeSettings();
+    if (!offlineMode && catalog == null) unawaited(loadCatalog());
+  }
+
+  Future<void> setRouteTiming(bool value) async {
+    if (routeTiming == value) return;
+    routeTiming = value;
+    _flow?.routeTiming = value;
+    notifyListeners();
+    await _writeSettings();
+  }
+
+  /// Every persisted setting, written together so one switch never drops
+  /// another.
+  Map<String, Object?> _settingsJson() => {
+        'offline': offlineMode,
+        'routeTiming': routeTiming,
+      };
+
+  Future<void> _writeSettings() async {
     try {
       final file = _settingsFile;
       if (file != null) {
-        await file.writeAsString(jsonEncode({'offline': offlineMode}),
-            flush: true);
+        await file.writeAsString(jsonEncode(_settingsJson()), flush: true);
       }
     } catch (_) {
       // Best effort: the switch still works for this session.
     }
-    if (!offlineMode && catalog == null) unawaited(loadCatalog());
   }
 
   // ---------------- connection ----------------
@@ -437,7 +462,8 @@ class AppState extends ChangeNotifier {
         : CompanionClient(link, onUnexpectedMessage: (m) {
             log_('unrelated msg from ${bytesToHex(m.senderPrefix)}: ${m.text}');
           });
-    _flow = UpdateFlow(client: _client!, link: link, onLog: log_);
+    _flow = UpdateFlow(client: _client!, link: link, onLog: log_)
+      ..routeTiming = routeTiming;
     try {
       final info = await link.selfInfo();
       companionName = info.nodeName;
@@ -1021,7 +1047,10 @@ class AppState extends ChangeNotifier {
     comparing = true;
     notifyListeners();
     final client = BlockHashClient(
-        link: link, contact: t, timeout: const Duration(seconds: 10));
+        link: link,
+        contact: t,
+        // Hash reports are near full size: slow over relays on a slow preset.
+        timeout: await _replyTimeout(t, const Duration(seconds: 10)));
     try {
       final result = await computeRemoteDiff(
         client: client,
@@ -1585,7 +1614,7 @@ class AppState extends ChangeNotifier {
           staged: true,
           // Live-mesh replies can be slow; a longer window and one extra
           // retry avoid a false "no answer" on an otherwise good session.
-          timeout: const Duration(seconds: 15),
+          timeout: await _replyTimeout(t, const Duration(seconds: 15)),
           retries: 4);
       // The node caps one hash range at 32 KB and the offset/length must be
       // 4-byte aligned. A single request for a whole staged image is always
@@ -1695,7 +1724,9 @@ class AppState extends ChangeNotifier {
               nodeInfo: (t) async {
                 try {
                   final info = await queryNodeInfo(_link!, t,
-                      timeout: const Duration(seconds: 5));
+                      timeout: await _replyTimeout(
+                          t, const Duration(seconds: 5),
+                          replyBytes: 120));
                   nodeInfo = info;
                   return info;
                 } catch (_) {
@@ -1881,10 +1912,20 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// [atLeast], raised for a slow preset or a multi-hop route when route
+  /// timing is on. [atLeast] unchanged otherwise.
+  Future<Duration> _replyTimeout(Contact t, Duration atLeast,
+      {int replyBytes = otaMaxPayload}) async {
+    final flow = _flow;
+    if (flow == null) return atLeast;
+    return flow.replyTimeout(t, atLeast, replyBytes: replyBytes);
+  }
+
   Future<String?> _nodeCommandOrNull(Contact t, String command) async {
     try {
       return await _flow!.client
-          .remoteCli(t, command, timeout: const Duration(seconds: 10));
+          .remoteCli(t, command,
+              timeout: await _replyTimeout(t, const Duration(seconds: 10)));
     } catch (_) {
       return null;
     }

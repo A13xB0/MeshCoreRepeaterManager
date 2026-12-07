@@ -13,6 +13,7 @@
 //     --host 192.168.1.165 --port 5000 --password password \
 //     --contact XiaoS3 --env Xiao_S3_WIO_repeater_observer \
 //     --image /path/to/new.bin [--base /path/to/running.bin] [--path c0ff,c0c0] \
+//     [--timing route]   (pace by preset + relay count, as the app does) \
 //     --scenario all
 //
 // Scenarios (comma separated):
@@ -88,7 +89,30 @@ class Bench {
     required this.windowSize,
     required this.spacingOverride,
     this.routePath = '',
+    this.routeTiming = false,
   });
+
+  /// `--timing route`: pace and time the transfer with the app's LinkTiming
+  /// (preset + relay count) instead of the fixed bench values.
+  final bool routeTiming;
+  LinkTiming? _timing;
+
+  /// LinkTiming for the route in use: the `--path` override when given,
+  /// otherwise the companion's stored route for the target.
+  Future<LinkTiming> timing() async {
+    final cached = _timing;
+    if (cached != null) return cached;
+    final params = await link.radioParams();
+    final entered = routePath.trim();
+    final int? hops = entered.isNotEmpty
+        ? PathUtils.getHashCount(OtaRoute.parsePathList(entered).encodedPathLen)
+        : (target.outPathLen < 0
+            ? null
+            : PathUtils.getHashCount(target.outPathLen));
+    final t = LinkTiming.forRoute(params, hops: hops);
+    info('timing: ${t.describe()}');
+    return _timing = t;
+  }
 
   final String host;
   final int port;
@@ -335,15 +359,18 @@ class Bench {
             '${delta.opCount} ops already written)');
         resumeFrom = next;
       }
+      final timed = routeTiming ? await timing() : null;
       final engine = OtaTransfer(
         link: link,
         contact: target,
         contract: contract,
         ops: delta.ops,
-        windowSize: windowSize,
-        askTimeout: askTimeout ?? const Duration(seconds: 10),
+        windowSize: timed?.windowSize ?? windowSize,
+        askTimeout:
+            askTimeout ?? timed?.askTimeout ?? const Duration(seconds: 10),
+        askSettle: timed?.askSettle ?? const Duration(milliseconds: 250),
         maxRetriesPerWindow: maxRetries ?? 12,
-        opSpacing: await spacingFor(),
+        opSpacing: spacingOverride ?? timed?.opSpacing ?? await spacingFor(),
         resumeFrom: resumeFrom,
         shouldCancel: shouldCancel,
       );
@@ -850,6 +877,7 @@ Future<void> main(List<String> argv) async {
         ? null
         : Duration(milliseconds: int.parse(args['spacing']!)),
     routePath: routePath,
+    routeTiming: args['timing'] == 'route',
   );
 
   await b.connect();

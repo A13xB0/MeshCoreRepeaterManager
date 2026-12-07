@@ -45,6 +45,44 @@ class UpdateFlow {
   /// staging being cleared); the app wires it to its log view.
   final void Function(String message)? onLog;
 
+  /// Opt-in: pace transfers and size reply timeouts to the LoRa preset and
+  /// the route's relays (see [LinkTiming]). Off keeps the fixed timings,
+  /// which suit fast presets and zero-hop nodes.
+  bool routeTiming = false;
+
+  RadioParams? _radio;
+
+  /// Relays on [target]'s stored direct route: 0 = zero hop, null = no
+  /// direct route (requests flood).
+  static int? hopsTo(Contact target) => target.outPathLen < 0
+      ? null
+      : PathUtils.getHashCount(target.outPathLen);
+
+  /// Timing for a route of [hops] relays at the companion's preset, read
+  /// once and cached ([refresh] re-reads it). Null when [routeTiming] is off
+  /// or the companion cannot report its radio settings.
+  Future<LinkTiming?> timingFor(int? hops, {bool refresh = false}) async {
+    if (!routeTiming) return null;
+    try {
+      if (refresh || _radio == null) _radio = await link.radioParams();
+      return LinkTiming.forRoute(_radio!, hops: hops);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// [atLeast], raised to the modelled round trip on a slow or multi-hop
+  /// route when [routeTiming] is on. Never shorter than [atLeast].
+  Future<Duration> replyTimeout(Contact target, Duration atLeast,
+      {int requestBytes = LinkTiming.askOnAirBytes,
+      int replyBytes = otaMaxPayload}) async {
+    final t = await timingFor(hopsTo(target));
+    return t == null
+        ? atLeast
+        : t.replyTimeout(atLeast,
+            requestBytes: requestBytes, replyBytes: replyBytes);
+  }
+
   /// Login (admin) and read `ota status`. Throws with the device's reply on
   /// failure; returns null when the node rejected admin (or the firmware
   /// does not speak the ota CLI at all — e.g. pre-fork stock firmware).
@@ -68,7 +106,8 @@ class UpdateFlow {
   Future<OtaNodeInfo?> tryNodeInfo(Contact target,
       {Duration timeout = const Duration(seconds: 2)}) async {
     try {
-      return await queryNodeInfo(link, target, timeout: timeout);
+      return await queryNodeInfo(link, target,
+          timeout: await replyTimeout(target, timeout, replyBytes: 120));
     } catch (_) {
       return null;
     }
@@ -80,7 +119,8 @@ class UpdateFlow {
   Future<OtaNodeStatus?> nodeStatus(Contact target,
       {Duration timeout = const Duration(seconds: 3)}) async {
     try {
-      return await queryNodeStatus(link, target, timeout: timeout);
+      return await queryNodeStatus(link, target,
+          timeout: await replyTimeout(target, timeout));
     } catch (_) {
       return null;
     }
@@ -91,7 +131,8 @@ class UpdateFlow {
   Future<Uint8List?> ping(Contact target,
       {Duration timeout = const Duration(seconds: 3)}) async {
     try {
-      return await pingNode(link, target, timeout: timeout);
+      return await pingNode(link, target,
+          timeout: await replyTimeout(target, timeout, replyBytes: 48));
     } catch (_) {
       return null;
     }
@@ -131,7 +172,9 @@ class UpdateFlow {
       final sent = await link
           .sendBinaryRequest(target, [reqTypeOta, ask.length, ...ask]);
       askTag = sent.tag;
-      return await done.future.timeout(const Duration(seconds: 15));
+      return await done.future.timeout(await replyTimeout(
+          target, const Duration(seconds: 15),
+          replyBytes: LinkTiming.reportOnAirBytes));
     } catch (_) {
       return null;
     } finally {
@@ -233,7 +276,14 @@ class UpdateFlow {
             'could not set the manual path on the companion: $e');
       }
     }
-    final spacing = opSpacing ?? await _pacing();
+    // With route timing on, pace and time the transfer to the preset and the
+    // route's relays. The preset is re-read: a temporary channel may have
+    // been set since sign-in.
+    final timing = await timingFor(
+        PathUtils.getHashCount(route.encodedPathLen),
+        refresh: true);
+    if (timing != null) onLog?.call('transfer timing: ${timing.describe()}');
+    final spacing = opSpacing ?? timing?.opSpacing ?? await _pacing();
     final engine = OtaTransfer(
       link: link,
       contact: target,
@@ -241,8 +291,8 @@ class UpdateFlow {
       ops: ops,
       prebuiltOps: wireOps,
       resumeFrom: resumeFrom,
-      windowSize: windowSize,
-      askTimeout: const Duration(seconds: 10),
+      windowSize: timing?.windowSize ?? windowSize,
+      askTimeout: timing?.askTimeout ?? const Duration(seconds: 10),
       maxRetriesPerWindow: 12,
       // Pace to the radio, not to the companion's queue. One maximum-size
       // packet of airtime plus a short commit margin is enough; on hardware
@@ -250,7 +300,7 @@ class UpdateFlow {
       opSpacing: spacing,
       // One cheap ask after the window covers the tail's commit; a longer
       // settle just adds latency to every window.
-      askSettle: const Duration(milliseconds: 100),
+      askSettle: timing?.askSettle ?? const Duration(milliseconds: 100),
       shouldCancel: shouldCancel,
     );
     final result = await engine.run(
