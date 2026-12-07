@@ -6,6 +6,14 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 
 ## [Unreleased]
 
+### Added
+
+- **Path hash size.** The connected card shows the companion's path hash
+  size, and the repeater step warns when it is 1-byte, with a button to
+  switch the companion to 3-byte. Routes learned from 1-byte floods are
+  ambiguous, and repeaters that filter 1-byte paths drop every packet sent
+  on them. Nothing changes unless the button is pressed.
+
 ## [1.3.0] - 2026-12-08
 
 later
