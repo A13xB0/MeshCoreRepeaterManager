@@ -6,6 +6,10 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-08
+
+later
+
 ### Added
 
 - **WiFi update methods on the Radio step.** An operator can now send the
