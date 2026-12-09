@@ -73,7 +73,7 @@ class _TargetScreenState extends State<TargetScreen> {
   Widget _buildRepeaterTab(AppState app, Contact? selected) {
     final repeaters =
         app.contacts.where((c) => c.advType == advTypeRepeater).toList();
-    final visible = _showAll ? app.contacts : repeaters;
+    final visible = app.favouritesFirst(_showAll ? app.contacts : repeaters);
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 16),
@@ -150,10 +150,26 @@ class _TargetScreenState extends State<TargetScreen> {
                 _pathLabel(c),
                 style: const TextStyle(color: OtaTheme.textMuted, fontSize: 11),
               ),
-              trailing: _sameKey(selected, c)
-                  ? const Icon(Icons.radio_button_checked,
-                      color: OtaTheme.accent)
-                  : null,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: app.isFavourite(c)
+                        ? 'Remove from favourites'
+                        : 'Add to favourites',
+                    icon: Icon(
+                      app.isFavourite(c) ? Icons.star : Icons.star_border,
+                      color: app.isFavourite(c)
+                          ? OtaTheme.accent
+                          : OtaTheme.textMuted,
+                    ),
+                    onPressed: () => app.toggleFavourite(c),
+                  ),
+                  if (_sameKey(selected, c))
+                    const Icon(Icons.radio_button_checked,
+                        color: OtaTheme.accent),
+                ],
+              ),
               onTap: () => app.selectTarget(c),
             ),
           ),

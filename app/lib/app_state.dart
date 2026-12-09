@@ -332,6 +332,18 @@ class AppState extends ChangeNotifier {
   /// meshes whose repeaters refuse unscoped floods (`region denyf *`).
   /// Empty leaves the companion's scope alone.
   String floodScope = '';
+
+  /// Public keys (lowercase hex) of starred repeaters. Starred repeaters are
+  /// listed first on the repeater step.
+  Set<String> favourites = {};
+
+  bool isFavourite(Contact c) =>
+      favourites.contains(c.publicKeyHex.toLowerCase());
+
+  /// [list] with starred contacts first, each group in its original order.
+  List<Contact> favouritesFirst(List<Contact> list) =>
+      [...list.where(isFavourite), ...list.where((c) => !isFavourite(c))];
+
   File? _settingsFile;
 
   /// The release currently being saved for offline use (a second save waits).
@@ -501,6 +513,13 @@ class AppState extends ChangeNotifier {
         if (decoded is Map && decoded['offline'] == true) offlineMode = true;
         final scope = decoded is Map ? decoded['floodScope'] : null;
         if (scope is String && validFloodScope(scope)) floodScope = scope;
+        final starred = decoded is Map ? decoded['favourites'] : null;
+        if (starred is List) {
+          favourites = {
+            for (final k in starred)
+              if (k is String && RegExp(r'^[0-9a-f]{64}$').hasMatch(k)) k
+          };
+        }
       }
     } catch (_) {
       // Settings are a convenience; a read failure must not stop the app.
@@ -570,11 +589,21 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Star or unstar a repeater.
+  Future<void> toggleFavourite(Contact c) async {
+    final key = c.publicKeyHex.toLowerCase();
+    favourites = {...favourites};
+    if (!favourites.remove(key)) favourites.add(key);
+    notifyListeners();
+    await _writeSettings();
+  }
+
   /// Every persisted setting, written together so one switch never drops
   /// another.
   Map<String, Object?> _settingsJson() => {
         'offline': offlineMode,
         'floodScope': floodScope,
+        'favourites': favourites.toList()..sort(),
       };
 
   Future<void> _writeSettings() async {
@@ -837,8 +866,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       // With no saved route the sign-in floods: scope it if a region is set.
-      final status = await _withFloodScope(
-          !t.hasDirectRoute, () => flow.probe(t, secret));
+      final status =
+          await _withFloodScope(!t.hasDirectRoute, () => flow.probe(t, secret));
       nodeStatus = status;
       // The handshake confirms the node's board and capabilities, but a node
       // without it can still take a WiFi update.
