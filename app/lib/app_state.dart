@@ -673,6 +673,14 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       companionName = '';
     }
+    // A previous session may have died with its flood scope still set on
+    // the companion: the override lives in RAM and survives reconnects,
+    // so clear it before this session floods anything.
+    try {
+      await link.setFloodScope(null);
+    } catch (_) {
+      // Older companions do not know the command; nothing to reset.
+    }
     await _refreshContacts();
     connectionPhase = ConnectionPhase.connected;
     notifyListeners();
@@ -880,63 +888,68 @@ class AppState extends ChangeNotifier {
     probeError = null;
     notifyListeners();
     try {
-      // With no saved route the sign-in floods: scope it if a region is set.
-      final status = await _withFloodScope(
-          !t.hasDirectRoute, () => flow.probe(t, secret));
-      nodeStatus = status;
-      // The handshake confirms the node's board and capabilities, but a node
-      // without it can still take a WiFi update.
-      // Slow narrow presets and multi-hop routes need longer than the 2 s
-      // default, so derive the wait from the companion preset and the
-      // contact's stored path before asking.
-      final timing = await _timingFor(t);
-      nodeInfo =
-          nodeStatus == null ? null : await flow.tryNodeInfo(t, timing: timing);
-      wifiOnlyMode = status == null;
-      if (status == null) {
-        final board = (await _cliQuiet(t, 'board', timing: timing))?.trim();
-        boardReply = board == null || board.isEmpty ? null : board;
-        stockBoardEnvironment = boardReply == null
+      // With no saved route the sign-in floods, and the reads after it may
+      // too until the companion learns a route: scope the whole probe.
+      // Direct sends ignore the scope, so this is harmless once a route
+      // has been learned.
+      await _withFloodScope(!t.hasDirectRoute, () async {
+        final status = await flow.probe(t, secret);
+        nodeStatus = status;
+        // The handshake confirms the node's board and capabilities, but a node
+        // without it can still take a WiFi update.
+        // Slow narrow presets and multi-hop routes need longer than the 2 s
+        // default, so derive the wait from the companion preset and the
+        // contact's stored path before asking.
+        final timing = await _timingFor(t);
+        nodeInfo = nodeStatus == null
             ? null
-            : esp32EnvironmentForBoard(boardReply!, knownEnvironments);
-        probeError = 'This firmware does not speak the ota CLI. '
-            'A WiFi update may still be available for ESP32 boards.';
-      } else {
-        if (nodeStatus!.state == OtaPhase.unsupported) {
-          probeError = otaUnsupportedSlotMessage;
-        }
-        // The radio facts are only needed for the off-mesh transfer options;
-        // old firmware answers neither, and neither query makes the probe fail.
-        final radio = await _cliQuiet(t, 'get radio', timing: timing);
-        nodePreset = radio == null ? null : LoRaPreset.parse(radio);
-        radio2Status = await _cliQuiet(t, 'radio2 status', timing: timing);
-        // The fork reports `preset=f,bw,sf,cr` on every status line, including
-        // `off; paused`. Older firmware omits it — then the operator enters it.
-        final presetField =
-            RegExp(r'(?:^|;)\s*preset=([^;]+)').firstMatch(radio2Status ?? '');
-        radio2Preset = presetField == null
-            ? null
-            : LoRaPreset.parse(presetField.group(1)!);
-        final radio2 = radio2Status?.trim().toLowerCase();
-        radio2Enabled = radio2 == null
-            ? null
-            : (radio2.startsWith('on')
-                ? true
-                : radio2.startsWith('off')
-                    ? false
-                    : null);
-        _prefillRadioPlan();
-        // Observer builds answer these read-only questions. Nothing here
-        // starts WiFi or opens the update page.
-        if (nodeInfo?.supportsOnlineFetch == true) {
-          wifiLink = parseWifiStatus(await _cliQuiet(t, 'get wifi.status'));
-          if (wifiLink != WifiLinkState.connected) {
-            wifiSsid = parseWifiSsid(await _cliQuiet(t, 'get wifi.ssid'));
+            : await flow.tryNodeInfo(t, timing: timing);
+        wifiOnlyMode = status == null;
+        if (status == null) {
+          final board = (await _cliQuiet(t, 'board', timing: timing))?.trim();
+          boardReply = board == null || board.isEmpty ? null : board;
+          stockBoardEnvironment = boardReply == null
+              ? null
+              : esp32EnvironmentForBoard(boardReply!, knownEnvironments);
+          probeError = 'This firmware does not speak the ota CLI. '
+              'A WiFi update may still be available for ESP32 boards.';
+        } else {
+          if (nodeStatus!.state == OtaPhase.unsupported) {
+            probeError = otaUnsupportedSlotMessage;
           }
+          // The radio facts are only needed for the off-mesh transfer options;
+          // old firmware answers neither, and neither query makes the probe fail.
+          final radio = await _cliQuiet(t, 'get radio', timing: timing);
+          nodePreset = radio == null ? null : LoRaPreset.parse(radio);
+          radio2Status = await _cliQuiet(t, 'radio2 status', timing: timing);
+          // The fork reports `preset=f,bw,sf,cr` on every status line, including
+          // `off; paused`. Older firmware omits it — then the operator enters it.
+          final presetField = RegExp(r'(?:^|;)\s*preset=([^;]+)')
+              .firstMatch(radio2Status ?? '');
+          radio2Preset = presetField == null
+              ? null
+              : LoRaPreset.parse(presetField.group(1)!);
+          final radio2 = radio2Status?.trim().toLowerCase();
+          radio2Enabled = radio2 == null
+              ? null
+              : (radio2.startsWith('on')
+                  ? true
+                  : radio2.startsWith('off')
+                      ? false
+                      : null);
+          _prefillRadioPlan();
+          // Observer builds answer these read-only questions. Nothing here
+          // starts WiFi or opens the update page.
+          if (nodeInfo?.supportsOnlineFetch == true) {
+            wifiLink = parseWifiStatus(await _cliQuiet(t, 'get wifi.status'));
+            if (wifiLink != WifiLinkState.connected) {
+              wifiSsid = parseWifiSsid(await _cliQuiet(t, 'get wifi.ssid'));
+            }
+          }
+          // A new node needs a fresh comparison against its own running image.
+          if (_selectedImage != null) clearComparison();
         }
-        // A new node needs a fresh comparison against its own running image.
-        if (_selectedImage != null) clearComparison();
-      }
+      });
     } catch (e) {
       nodeStatus = null;
       nodeInfo = null;

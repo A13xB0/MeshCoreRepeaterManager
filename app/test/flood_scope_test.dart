@@ -2,10 +2,14 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:device_link/device_link.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mesh_protocol/mesh_protocol.dart';
 
 import 'package:meshcore_repeater_manager/app_state.dart';
+import 'package:meshcore_repeater_manager/widgets/flood_scope_field.dart';
+
+import 'support.dart';
 
 void main() {
   test('region names are validated and normalised', () async {
@@ -48,6 +52,9 @@ void main() {
         }
       };
       await app.connectTcp(host: 'companion', port: 5000);
+      // Connecting clears any scope a previous session left on the
+      // companion; start this probe with a clean record.
+      link.floodScopes.clear();
       await app.setFloodScope('sco');
       app.selectTarget(Contact(
         publicKey: Uint8List(32)..[0] = 5,
@@ -65,4 +72,37 @@ void main() {
       }
     });
   }
+
+  testWidgets(
+      'an invalid region in the field shows an error, keeping the old value',
+      (tester) async {
+    final app = AppState();
+    await tester.pumpWidget(wrap(app, const Scaffold(body: FloodScopeField())));
+    await tester.pump();
+    await tester.tap(find.text('Flood scope'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'sco fif');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+
+    expect(find.textContaining('Letters, digits and dashes'), findsOneWidget);
+    expect(app.floodScope, isEmpty);
+  });
+
+  testWidgets('a valid region in the field is saved normalised',
+      (tester) async {
+    final app = AppState();
+    await tester.pumpWidget(wrap(app, const Scaffold(body: FloodScopeField())));
+    await tester.pump();
+    await tester.tap(find.text('Flood scope'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'SCO ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+
+    expect(app.floodScope, 'sco');
+    expect(find.textContaining('Floods scoped to #sco'), findsOneWidget);
+  });
 }
