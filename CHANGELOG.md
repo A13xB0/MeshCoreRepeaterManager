@@ -6,6 +6,20 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 
 ## [Unreleased]
 
+### Added
+
+- **Selective acknowledgement over LoRa.** On a repeater that advertises it
+  (feature bit `0x100`, firmware with `OP_ASK_SACK`), the app asks which ops
+  arrived past a gap and re-sends only the ones that were lost, instead of
+  everything after the first loss. Over a relay losing one frame in five this
+  sends less than half as many packets.
+
+### Fixed
+
+- **A lost OP_END no longer ends a LoRa transfer early.** The last window was
+  treated as done once the node had every op but OP_END, so a transfer whose
+  OP_END was lost reported success with the image never verified.
+
 ## [1.3.0] - 2026-12-08
 
 later

@@ -23,6 +23,8 @@ const otaOpEnd = 0x04;
 const otaOpAsk = 0x05;
 const otaOpReport = 0x06;
 const otaOpLiteralZ = 0x0D;
+const otaOpAskSack = 0x14;
+const otaOpSackReport = 0x15;
 
 /// OP_LITERAL_Z body overhead: orig_len(u32) + comp_len(u16) + flags(u8).
 const otaLzBodyOverhead = 7;
@@ -193,15 +195,40 @@ Uint8List buildEnd({required int seq}) => buildOp(otaOpEnd, seq: seq);
 /// to carry.
 Uint8List buildAsk() => buildOp(otaOpAsk);
 
+/// `OP_ASK_SACK`: no body. Answered with an `OP_SACK_REPORT` by a node that
+/// advertises [otaFeatSack]; a node without it drops the frame unanswered.
+Uint8List buildAskSack() => buildOp(otaOpAskSack);
+
 /// The repeater's answer to an ask.
 /// `[magic(2)][OP_REPORT][next_expected:u16][crc:u16]`.
 const otaReportLen = 7;
 
+/// The answer to `OP_ASK_SACK`.
+/// `[magic(2)][OP_SACK_REPORT][next_expected:u16][held:u32][depth:u8][crc:u16]`.
+const otaSackReportLen = 12;
+
 class OtaReport {
-  const OtaReport(this.nextExpected);
+  const OtaReport(this.nextExpected, {this.held = 0, this.depth = 0});
 
   /// Next op seq the node expects (START = 0, then 1, 2, ...).
   final int nextExpected;
+
+  /// Selective acks: bit i set means seq `nextExpected + 1 + i` arrived and
+  /// is waiting for the gap. Zero in a plain `OP_REPORT`.
+  final int held;
+
+  /// How many seqs past [nextExpected] the node can hold; 0 for a plain
+  /// report. A seq further out than this was dropped and must be re-sent.
+  final int depth;
+
+  bool get selective => depth > 0;
+
+  /// Whether the node already has [seq]: applied, or held past the gap.
+  bool has(int seq) {
+    if (seq < nextExpected) return true;
+    final i = seq - nextExpected - 1;
+    return i >= 0 && i < depth && i < 32 && (held >> i) & 1 == 1;
+  }
 }
 
 /// Parse an `OP_REPORT` frame. Returns null for anything else.
@@ -210,6 +237,18 @@ class OtaReport {
 /// the first 7 bytes carry the frame — after it, only zero padding may
 /// follow.
 OtaReport? parseReport(List<int> payload) {
+  if (payload.length >= otaSackReportLen) {
+    final frame = unwrapFrame(payload.sublist(0, otaSackReportLen));
+    if (frame != null && frame.length == 3 + 7 && frame[2] == otaOpSackReport) {
+      for (var i = otaSackReportLen; i < payload.length; i++) {
+        if (payload[i] != 0) return null;
+      }
+      return OtaReport(frame[3] | (frame[4] << 8),
+          held:
+              frame[5] | (frame[6] << 8) | (frame[7] << 16) | (frame[8] << 24),
+          depth: frame[9]);
+    }
+  }
   if (payload.length < 7) return null;
   final frame = unwrapFrame(payload.sublist(0, 7));
   if (frame == null) return null;

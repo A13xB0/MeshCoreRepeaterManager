@@ -293,6 +293,9 @@ class UpdateFlow {
     // Route/preset timing from the app. When null the flow derives it from
     // the companion radio and the route itself.
     RouteTimingPolicy? timing,
+    // The node advertises otaFeatSack: ask with OP_ASK_SACK and re-send only
+    // what it lacks.
+    bool selectiveAck = false,
   }) async {
     if (route.manual) {
       try {
@@ -327,6 +330,7 @@ class UpdateFlow {
       opSpacing: spacing,
       timing: effectiveTiming,
       shouldCancel: shouldCancel,
+      selectiveAck: selectiveAck,
     );
     final result = await engine.run(
       onProgress: onProgress,
