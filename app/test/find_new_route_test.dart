@@ -2,10 +2,14 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:device_link/device_link.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mesh_protocol/mesh_protocol.dart';
 
 import 'package:meshcore_repeater_manager/app_state.dart';
+import 'package:meshcore_repeater_manager/screens/login_screen.dart';
+
+import 'support.dart';
 
 /// Companion + repeater for the route recovery: the companion's saved route
 /// is stale until the app clears it; after the flood sign-in the companion
@@ -18,6 +22,9 @@ class _Companion {
 
   /// The app cleared the saved route (a contact path write with no route).
   bool get cleared => link.contactPathWrites.any((w) => w.encodedPathLen < 0);
+
+  /// When false the repeater refuses the sign-in, by flood either.
+  bool loginAnswers = true;
   final FakeDeviceLink link = FakeDeviceLink(snr: 6.0, rssi: -70);
   String? _pendingReply;
 
@@ -76,7 +83,7 @@ class _Companion {
     // A direct sign-in on the stale route never gets its reply back.
     if (!cleared) return;
     link.simulatePush(Uint8List.fromList([
-      pushCodeLoginSuccess,
+      loginAnswers ? pushCodeLoginSuccess : pushCodeLoginFail,
       1,
       ...stale.publicKey.sublist(0, 6),
       0,
@@ -139,5 +146,67 @@ void main() {
     expect(app.nodeStatus, isNotNull, reason: 'the flood sign-in succeeded');
     expect(app.target!.hasDirectRoute, isTrue);
     expect(app.target!.outPath.first, 0x02);
+  });
+
+  test('a flood sign-in that also fails restores the saved route', () async {
+    final companion = _Companion(
+      _node(hops: 1, firstHop: 0xC8),
+      _node(hops: 1, firstHop: 0x02),
+    )..loginAnswers = false;
+    await companion.boot();
+    final app = AppState()..tcpLinkFactory = (_, __) => companion.link;
+    await app.connectTcp(host: 'companion', port: 5000);
+    app.selectTarget(app.contacts.single);
+    final stalePathLen = app.target!.outPathLen;
+
+    await app.findNewRoute();
+
+    expect(app.nodeStatus, isNull);
+    expect(app.findingRoute, isFalse);
+    expect(app.target!.outPathLen, stalePathLen);
+    expect(app.target!.outPath.first, 0xC8,
+        reason: 'the route that was cleared is back');
+    final writes = companion.link.contactPathWrites;
+    expect(writes.first.encodedPathLen, lessThan(0), reason: 'the clear');
+    expect(writes.last.encodedPathLen, stalePathLen,
+        reason: 'then the restore');
+    expect(writes.last.path.first, 0xC8);
+  });
+
+  AppState screenApp(Contact target) {
+    final app = AppState();
+    app.target = target;
+    app.library = FakeLibrary();
+    app.catalog = catalog([
+      release('v1.1.0-rc5', images: [
+        asset('Xiao_S3_WIO_repeater_observer', 'v1.1.0-rc5'),
+      ]),
+    ]);
+    return app;
+  }
+
+  testWidgets('the saved route is shown with its hops', (tester) async {
+    final app = screenApp(_node(hops: 2, firstHop: 0xAA));
+    await tester.pumpWidget(wrap(app, const LoginScreen()));
+    await tester.pump();
+
+    expect(find.textContaining('2 hop(s) via aaf1fe'), findsOneWidget);
+  });
+
+  testWidgets('find a new route is offered only after an unanswered sign-in',
+      (tester) async {
+    final refused = screenApp(_node(hops: 1, firstHop: 0xC8));
+    refused.probeError = 'login refused';
+    await tester.pumpWidget(wrap(refused, const LoginScreen()));
+    await tester.pump();
+    expect(find.text('Find a new route'), findsNothing,
+        reason: 'a refusal is not a dead route');
+
+    final timedOut = screenApp(_node(hops: 1, firstHop: 0xC8));
+    timedOut.probeError = 'timed out';
+    timedOut.probeTimedOut = true;
+    await tester.pumpWidget(wrap(timedOut, const LoginScreen()));
+    await tester.pump();
+    expect(find.text('Find a new route'), findsOneWidget);
   });
 }

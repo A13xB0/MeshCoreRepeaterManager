@@ -116,7 +116,7 @@ class _LoginScreenState extends State<LoginScreen> {
           if (app.probeError != null) ErrorBanner(app.probeError!),
           if (status == null && app.boardReply != null)
             InfoRow(label: 'Board', value: app.boardReply!, mono: false),
-          if (app.probeError != null && status == null && target != null)
+          if (app.probeTimedOut && status == null && target != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
               child: Card(

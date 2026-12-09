@@ -227,6 +227,13 @@ class AppState extends ChangeNotifier {
   bool findingRoute = false;
   String? probeError;
 
+  /// True when the last sign-in probe went unanswered (a timeout), as
+  /// opposed to refused (wrong password) or answered without the OTA CLI.
+  /// Only then may the sign-in step offer [findNewRoute]: a dead route is
+  /// the one failure a flood sign-in can fix, and clearing a working
+  /// route over a wrong password would only lose it.
+  bool probeTimedOut = false;
+
   bool get otaSupported => nodeStatus != null;
 
   // ---------------- update method ----------------
@@ -801,6 +808,7 @@ class AppState extends ChangeNotifier {
     manualRoutePath = '';
     manualRouteError = null;
     probeError = null;
+    probeTimedOut = false;
     _resetWifiFacts();
   }
 
@@ -824,6 +832,7 @@ class AppState extends ChangeNotifier {
     final secret = password ?? adminPassword;
     probing = true;
     probeError = null;
+    probeTimedOut = false;
     notifyListeners();
     try {
       final status = await flow.probe(t, secret);
@@ -889,6 +898,7 @@ class AppState extends ChangeNotifier {
       radio2Status = null;
       radio2Preset = null;
       _resetWifiFacts();
+      probeTimedOut = e is CompanionTimeoutException;
       probeError = '$e';
     } finally {
       probing = false;
@@ -912,6 +922,11 @@ class AppState extends ChangeNotifier {
     findingRoute = true;
     notifyListeners();
     try {
+      // Keep the old route: if the flood sign-in also goes unanswered,
+      // put it back rather than leave the repeater unreachable.
+      final oldPathLen = t.outPathLen;
+      final oldPath = Uint8List.fromList(t.outPath);
+      final oldManualRoute = manualRoutePath;
       log_('clearing the saved route to ${t.name} and signing in by flood');
       await link.setContactPath(t, path: const [], encodedPathLen: -1);
       t
@@ -922,14 +937,21 @@ class AppState extends ChangeNotifier {
       // Pick up the route the companion learned from the reply.
       await _refreshContacts();
       final learned = _contactFor(t.publicKeyHex);
-      if (learned != null) {
+      if (nodeStatus != null && learned != null && learned.hasDirectRoute) {
         t
           ..outPathLen = learned.outPathLen
           ..outPath = learned.outPath;
-        log_(learned.hasDirectRoute
-            ? 'new route to ${t.name}: '
-                '${PathUtils.getHashCount(learned.outPathLen)} hop(s)'
-            : 'no route learned to ${t.name} yet');
+        log_('new route to ${t.name}: '
+            '${PathUtils.getHashCount(learned.outPathLen)} hop(s)');
+      } else if (nodeStatus == null && oldPathLen >= 0) {
+        await link.setContactPath(t, path: oldPath, encodedPathLen: oldPathLen);
+        t
+          ..outPathLen = oldPathLen
+          ..outPath = oldPath;
+        manualRoutePath = oldManualRoute;
+        log_('no answer by flood either; the saved route was restored');
+      } else if (learned != null) {
+        log_('no route learned to ${t.name} yet');
       }
     } catch (e) {
       probeError = 'Could not clear the saved route: $e';
