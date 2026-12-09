@@ -429,7 +429,7 @@ class Bench {
         // A cancelled transfer must propagate; a link/ack failure is resumable.
         if (shouldCancel?.call() ?? false) rethrow;
         info('  ! transfer attempt failed: ${e.message}');
-        if (attempt > 6) rethrow;
+        if (attempt > 24) rethrow;
       }
       packets += engine.packetsSent;
       retries += engine.retries;
