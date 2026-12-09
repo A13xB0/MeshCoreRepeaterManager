@@ -53,7 +53,9 @@ meant for another board.
 Useful flags: `--window N` (ops per ask; default 4), `--spacing MS` (delay
 between queued writes; default is airtime-derived from the companion's radio
 config, matching the app — pass an explicit value to override), `--port`,
-`--contact`.
+`--contact`, `--login-attempts N` (sign-ins before giving up; default 8, backing
+off from 3 s to 30 s, so a resume over a lossy relay rides out a bad spell
+rather than abandoning a staged session).
 
 `--contact` accepts a case-insensitive name substring or a public key prefix,
 which matters when two bench nodes advertise the same name.

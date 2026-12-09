@@ -38,7 +38,8 @@ final _checks = <({String name, bool ok, String detail})>[];
 void check(String name, bool ok, [String detail = '']) {
   _checks.add((name: name, ok: ok, detail: detail));
   stdout.writeln(
-      '${ok ? '  PASS' : '  FAIL'}  $name${detail.isEmpty ? '' : ' — $detail'}');
+    '${ok ? '  PASS' : '  FAIL'}  $name${detail.isEmpty ? '' : ' — $detail'}',
+  );
 }
 
 void info(String message) => stdout.writeln(message);
@@ -55,7 +56,7 @@ String _hex(List<int> bytes) =>
 /// first such drop measures nothing. The staged slot is scrapped before the
 /// retry so the node starts clean.
 Future<void> _runWithRetry(Bench b, Future<void> Function() body) async {
-  for (var attempt = 0;; attempt++) {
+  for (var attempt = 0; ; attempt++) {
     try {
       await body();
       return;
@@ -88,6 +89,7 @@ class Bench {
     required this.windowSize,
     required this.spacingOverride,
     this.routePath = '',
+    this.loginAttempts = 8,
   });
 
   final String host;
@@ -123,7 +125,7 @@ class Bench {
     await client.drainMessages();
     // A companion that just had a session dropped can be slow to answer.
     List<Contact> contacts;
-    for (var attempt = 0;; attempt++) {
+    for (var attempt = 0; ; attempt++) {
       try {
         contacts = await client.listContacts();
         break;
@@ -146,32 +148,44 @@ class Bench {
     match ??= contacts.where((c) => c.advType == advTypeRepeater).firstOrNull;
     if (match == null) {
       throw StateError(
-          'no contact matched "$contactName" and no repeater is known — '
-          'let the repeater advert first (power-cycle it), then retry');
+        'no contact matched "$contactName" and no repeater is known — '
+        'let the repeater advert first (power-cycle it), then retry',
+      );
     }
     target = match;
     info(
-        'target: "${target.name}" key=${target.publicKeyHex.substring(0, 12)}… '
-        'route=${target.hasDirectRoute ? '${target.outPathLen}' : 'unknown'}');
+      'target: "${target.name}" key=${target.publicKeyHex.substring(0, 12)}… '
+      'route=${target.hasDirectRoute ? '${target.outPathLen}' : 'unknown'}',
+    );
     await applyRouteOverride();
   }
 
+  /// Sign-in attempts before a run gives up (`--login-attempts`).
+  final int loginAttempts;
+
   Future<void> login() async {
-    // A stock companion drops an occasional exchange; a login lost in flight
-    // says nothing about the node, so retry before failing the run.
-    LoginResult? r;
-    for (var attempt = 0; attempt < 3; attempt++) {
+    // A login lost in flight says nothing about the node. Over a lossy relay
+    // a sign-in is a request and a reply each crossing every hop, so several
+    // can be lost in a row; and a resume after a dropped link has a staged
+    // session waiting that is worth far more than the wait. Back off, so a
+    // busy relay is not answered with more traffic. A rejection is an answer:
+    // the password will not change by asking again.
+    late LoginResult r;
+    for (var attempt = 0; ; attempt++) {
       try {
         r = await client.login(target, password);
-        if (r.ok) break;
+        break;
       } catch (e) {
-        if (attempt == 2) rethrow;
-        info('  login retry (${e.runtimeType})');
-        await Future<void>.delayed(const Duration(seconds: 3));
-        r = null;
+        if (attempt + 1 >= loginAttempts) rethrow;
+        final wait = loginBackoff(attempt);
+        info(
+          '  login retry ${attempt + 1}/${loginAttempts - 1} '
+          '(${e.runtimeType}), next in ${wait.inSeconds} s',
+        );
+        await Future<void>.delayed(wait);
       }
     }
-    if (r == null || !r.ok) throw StateError('login rejected');
+    if (!r.ok) throw StateError('login rejected');
     if (!r.isAdmin) throw StateError('logged in but not as admin');
     info('logged in as admin');
   }
@@ -183,8 +197,9 @@ class Bench {
 
   Future<OtaStatus?> status() async => OtaStatus.parse(await cli('ota status'));
 
-  Future<void> waitRebootAndLogin(
-      {Duration timeout = const Duration(seconds: 150)}) async {
+  Future<void> waitRebootAndLogin({
+    Duration timeout = const Duration(seconds: 150),
+  }) async {
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
       try {
@@ -208,8 +223,9 @@ class Bench {
     final route = OtaRoute.parsePathList(entered);
     return RouteTimingPolicy(
       radioParams: params,
-      hops:
-          route.path.isEmpty ? 0 : PathUtils.getHashCount(route.encodedPathLen),
+      hops: route.path.isEmpty
+          ? 0
+          : PathUtils.getHashCount(route.encodedPathLen),
     );
   }
 
@@ -231,8 +247,11 @@ class Bench {
     final entered = routePath.trim();
     if (entered.isEmpty) return;
     final route = OtaRoute.parsePathList(entered);
-    await link.setContactPath(target,
-        path: route.path, encodedPathLen: route.encodedPathLen);
+    await link.setContactPath(
+      target,
+      path: route.path,
+      encodedPathLen: route.encodedPathLen,
+    );
     info('set companion path for "${target.name}" to $entered');
   }
 
@@ -256,16 +275,22 @@ class Bench {
     late StreamSubscription<Uint8List> sub;
     sub = link.pushes.listen((frame) {
       if (frame.isEmpty || frame[0] != pushCodeBinaryResponse) return;
-      final report = parseBinaryResponse(frame,
-          contactPubKey: target.publicKey, askTag: askTag);
+      final report = parseBinaryResponse(
+        frame,
+        contactPubKey: target.publicKey,
+        askTag: askTag,
+      );
       if (report != null && !done.isCompleted) {
         done.complete(report.nextExpected);
       }
     });
     try {
       final ask = buildAsk();
-      final sent = await link
-          .sendBinaryRequest(target, [reqTypeOta, ask.length, ...ask]);
+      final sent = await link.sendBinaryRequest(target, [
+        reqTypeOta,
+        ask.length,
+        ...ask,
+      ]);
       askTag = sent.tag;
       return await done.future.timeout(const Duration(seconds: 15));
     } catch (_) {
@@ -292,7 +317,7 @@ class Bench {
   /// there. The node keeps its staged bytes and its arm is already consumed, so
   /// nothing is re-armed and nothing already written is sent again.
   Future<({TransferResult result, DeltaResult delta, OtaStageReply arm})>
-      stageAndTransfer(
+  stageAndTransfer(
     Uint8List image, {
     Uint8List? base,
     bool Function()? shouldCancel,
@@ -307,14 +332,17 @@ class Bench {
     final arm = parseStageReply(stageReply);
     if (arm == null) throw StateError('staging refused: $stageReply');
     info(
-        '  armed: size=${arm.size} token=${arm.token.toRadixString(16).padLeft(8, '0')} '
-        '(${_secs(DateTime.now().difference(t0))})');
+      '  armed: size=${arm.size} token=${arm.token.toRadixString(16).padLeft(8, '0')} '
+      '(${_secs(DateTime.now().difference(t0))})',
+    );
 
     final delta = base == null
         ? computeDelta(Uint8List(0), image)
         : computeDelta(base, image);
-    info('  ops=${delta.opCount} literal=${delta.literalBytes}B '
-        'copy=${delta.copyBytes}B');
+    info(
+      '  ops=${delta.opCount} literal=${delta.literalBytes}B '
+      'copy=${delta.copyBytes}B',
+    );
 
     final contract = OtaStartContract(
       imageSize: image.length,
@@ -342,8 +370,10 @@ class Bench {
           await cli('ota abort');
           throw StateError('node lost its session');
         }
-        info('  resuming from op $next (${(next - 1)} of '
-            '${delta.opCount} ops already written)');
+        info(
+          '  resuming from op $next (${(next - 1)} of '
+          '${delta.opCount} ops already written)',
+        );
         resumeFrom = next;
       }
       final engine = OtaTransfer(
@@ -360,11 +390,15 @@ class Bench {
         shouldCancel: shouldCancel,
       );
       try {
-        result = await engine.run(onProgress: (p) {
-          if (p.opsApplied != null && p.opsApplied! % 200 == 0) {
-            stdout.write('\r  progress ${p.opsApplied}/${p.opsTotal} ops    ');
-          }
-        });
+        result = await engine.run(
+          onProgress: (p) {
+            if (p.opsApplied != null && p.opsApplied! % 200 == 0) {
+              stdout.write(
+                '\r  progress ${p.opsApplied}/${p.opsTotal} ops    ',
+              );
+            }
+          },
+        );
       } on OtaTransferException catch (e) {
         // A cancelled transfer must propagate; a link/ack failure is resumable.
         if (shouldCancel?.call() ?? false) rethrow;
@@ -376,12 +410,16 @@ class Bench {
     }
     stdout.writeln('');
     final wall = DateTime.now().difference(t1);
-    info('  transfer: ${_secs(wall)} wall, $packets packets, '
-        '$retries retries, engine ${_secs(result.elapsed)}');
-    info('  amplification: ${result.amplificationLabel} literal bytes '
-        '(${result.literalBytesSent}B sent for ${result.uniqueLiteralBytes}B '
-        'of image), ops ${result.opAmplification.toStringAsFixed(2)}x '
-        '(${result.duplicateOps} re-broadcast of ${result.uniqueOps})');
+    info(
+      '  transfer: ${_secs(wall)} wall, $packets packets, '
+      '$retries retries, engine ${_secs(result.elapsed)}',
+    );
+    info(
+      '  amplification: ${result.amplificationLabel} literal bytes '
+      '(${result.literalBytesSent}B sent for ${result.uniqueLiteralBytes}B '
+      'of image), ops ${result.opAmplification.toStringAsFixed(2)}x '
+      '(${result.duplicateOps} re-broadcast of ${result.uniqueOps})',
+    );
     return (result: result, delta: delta, arm: arm);
   }
 }
@@ -400,14 +438,17 @@ Future<void> scenarioProbe(Bench b) async {
   final nodeInfo = await b.nodeInfo();
   if (nodeInfo == null) {
     info(
-        '  info: node did not answer (pre-handshake firmware, or unreachable)');
+      '  info: node did not answer (pre-handshake firmware, or unreachable)',
+    );
   } else {
     info(
-        '  info: wire=${nodeInfo.wireVersion} target=0x${nodeInfo.targetId.toRadixString(16)}'
-        ' slot=${nodeInfo.slotSize} max_literal=${nodeInfo.maxLiteral}'
-        ' delta=${nodeInfo.supportsDelta} apply=${nodeInfo.supportsApply}');
+      '  info: wire=${nodeInfo.wireVersion} target=0x${nodeInfo.targetId.toRadixString(16)}'
+      ' slot=${nodeInfo.slotSize} max_literal=${nodeInfo.maxLiteral}'
+      ' delta=${nodeInfo.supportsDelta} apply=${nodeInfo.supportsApply}',
+    );
     info(
-        '  info: running="${nodeInfo.runningVersion}" sha=${_hex(nodeInfo.runningSha256).substring(0, 16)}…');
+      '  info: running="${nodeInfo.runningVersion}" sha=${_hex(nodeInfo.runningSha256).substring(0, 16)}…',
+    );
   }
 
   final st = await b.status();
@@ -417,8 +458,9 @@ Future<void> scenarioProbe(Bench b) async {
   }
   check('firmware speaks the ota CLI', true);
   info(
-      '  status:  running=${st.running} sha=${st.shaPrefix} state=${st.state.name} '
-      'size=${st.size} off=${st.offset} err=${st.err}');
+    '  status:  running=${st.running} sha=${st.shaPrefix} state=${st.state.name} '
+    'size=${st.size} off=${st.offset} err=${st.err}',
+  );
 
   final params = await b.link.radioParams();
   final airtime = loraTimeOnAirMicros(
@@ -427,14 +469,21 @@ Future<void> scenarioProbe(Bench b) async {
     bandwidthHz: params.bandwidthHz,
     codingRate: params.codingRate,
   );
-  info('  companion radio: ${params.frequencyHz / 1e6} MHz '
-      'BW${params.bandwidthHz ~/ 1000} SF${params.spreadingFactor} CR${params.codingRate}');
   info(
-      '  one ${otaMaxPayload}B packet ≈ ${(airtime / 1000).toStringAsFixed(0)} ms airtime');
+    '  companion radio: ${params.frequencyHz / 1e6} MHz '
+    'BW${params.bandwidthHz ~/ 1000} SF${params.spreadingFactor} CR${params.codingRate}',
+  );
+  info(
+    '  one ${otaMaxPayload}B packet ≈ ${(airtime / 1000).toStringAsFixed(0)} ms airtime',
+  );
 }
 
-Future<void> scenarioUpdate(Bench b, Uint8List image,
-    {required Uint8List? base, required String label}) async {
+Future<void> scenarioUpdate(
+  Bench b,
+  Uint8List image, {
+  required Uint8List? base,
+  required String label,
+}) async {
   info('\n== $label ==');
   final before = await b.status();
   info('  before: state=${before?.state.name} running=${before?.running}');
@@ -445,12 +494,14 @@ Future<void> scenarioUpdate(Bench b, Uint8List image,
 
   final st = await b.status();
   info(
-      '  after transfer: state=${st?.state.name} off=${st?.offset}/${st?.size} '
-      'err=${st?.err}');
+    '  after transfer: state=${st?.state.name} off=${st?.offset}/${st?.size} '
+    'err=${st?.err}',
+  );
   check(
-      '$label staged and verified (state=ready)',
-      st?.state == OtaPhase.ready && st?.err == 0,
-      'state=${st?.state.name} err=${st?.err}');
+    '$label staged and verified (state=ready)',
+    st?.state == OtaPhase.ready && st?.err == 0,
+    'state=${st?.state.name} err=${st?.err}',
+  );
 
   if (st?.state != OtaPhase.ready) {
     await b.cli('ota abort');
@@ -467,8 +518,11 @@ Future<void> scenarioUpdate(Bench b, Uint8List image,
   } on CompanionTimeoutException {
     applyTimedOut = true;
   }
-  check('$label apply accepted', applyTimedOut || isApplyReply(applyReply),
-      applyTimedOut ? 'reboot raced the reply (expected)' : applyReply);
+  check(
+    '$label apply accepted',
+    applyTimedOut || isApplyReply(applyReply),
+    applyTimedOut ? 'reboot raced the reply (expected)' : applyReply,
+  );
   final tApply = DateTime.now();
   await b.waitRebootAndLogin();
   final reboot = DateTime.now().difference(tApply);
@@ -476,9 +530,11 @@ Future<void> scenarioUpdate(Bench b, Uint8List image,
   info('  rebooted in ${_secs(reboot)}; version: $version');
   check('$label new image runs', version.isNotEmpty, version);
 
-  info('  TIMING $label: transfer ${_secs(total)} '
-      '(+ reboot ${_secs(reboot)}), ${run.result.packetsSent} packets, '
-      '${run.delta.literalBytes}B literal, ${run.delta.copyBytes}B reused');
+  info(
+    '  TIMING $label: transfer ${_secs(total)} '
+    '(+ reboot ${_secs(reboot)}), ${run.result.packetsSent} packets, '
+    '${run.delta.literalBytes}B literal, ${run.delta.copyBytes}B reused',
+  );
 }
 
 Future<void> scenarioReject(Bench b, Uint8List image, {Uint8List? base}) async {
@@ -486,8 +542,9 @@ Future<void> scenarioReject(Bench b, Uint8List image, {Uint8List? base}) async {
 
   // 1) arm, then START with a wrong token → node must refuse the arm.
   final shaHex = _hex(_sha256(image));
-  final armReply =
-      await b.cli('ota stage ${image.length} $shaHex bench-reject');
+  final armReply = await b.cli(
+    'ota stage ${image.length} $shaHex bench-reject',
+  );
   final arm = parseStageReply(armReply);
   check('arm for reject tests', arm != null, armReply);
   if (arm == null) return;
@@ -499,14 +556,18 @@ Future<void> scenarioReject(Bench b, Uint8List image, {Uint8List? base}) async {
     targetId: targetIdForEnvironment(b.env),
     token: badToken,
   );
-  await b.link.sendBinaryRequest(
-      b.target, [reqTypeOta, startFrame.length, ...startFrame]);
+  await b.link.sendBinaryRequest(b.target, [
+    reqTypeOta,
+    startFrame.length,
+    ...startFrame,
+  ]);
   await Future<void>.delayed(const Duration(seconds: 2));
   var st = await b.status();
   check(
-      'wrong token does not start a session',
-      st?.state == OtaPhase.idle && st?.err == otaErrToken,
-      'state=${st?.state.name} err=${st?.err} (expect idle/err=7)');
+    'wrong token does not start a session',
+    st?.state == OtaPhase.idle && st?.err == otaErrToken,
+    'state=${st?.state.name} err=${st?.err} (expect idle/err=7)',
+  );
 
   // The pending arm survives a stranger's START; the real token still works,
   // so use it to walk a full staging run with a corrupted target image: arm
@@ -544,17 +605,22 @@ Future<void> scenarioReject(Bench b, Uint8List image, {Uint8List? base}) async {
   }
   st = await b.status();
   check(
-      'SHA gate rejects a corrupted image',
-      st?.state == OtaPhase.error && st?.err == otaErrSha,
-      'state=${st?.state.name} err=${st?.err} (expect error/err=4)');
+    'SHA gate rejects a corrupted image',
+    st?.state == OtaPhase.error && st?.err == otaErrSha,
+    'state=${st?.state.name} err=${st?.err} (expect error/err=4)',
+  );
   await b.cli('ota abort');
   st = await b.status();
-  check('abort clears the error', st?.state == OtaPhase.idle,
-      'state=${st?.state.name}');
+  check(
+    'abort clears the error',
+    st?.state == OtaPhase.idle,
+    'state=${st?.state.name}',
+  );
 
   // 2) mid-transfer abort: start a real transfer and cancel after a window.
-  final arm2Reply =
-      await b.cli('ota stage ${image.length} $shaHex bench-abort');
+  final arm2Reply = await b.cli(
+    'ota stage ${image.length} $shaHex bench-abort',
+  );
   final arm2 = parseStageReply(arm2Reply);
   if (arm2 != null) {
     var seen = 0;
@@ -584,9 +650,10 @@ Future<void> scenarioReject(Bench b, Uint8List image, {Uint8List? base}) async {
     info('  abort reply: $abortReply');
     st = await b.status();
     check(
-        'node returns to idle after abort',
-        st?.state == OtaPhase.idle && st?.offset == 0,
-        'state=${st?.state.name} off=${st?.offset}');
+      'node returns to idle after abort',
+      st?.state == OtaPhase.idle && st?.offset == 0,
+      'state=${st?.state.name} off=${st?.offset}',
+    );
   }
 }
 
@@ -598,7 +665,9 @@ List<DeltaOp> _tamperLiterals(List<DeltaOp> ops, Uint8List corrupt) {
     if (op is LiteralOp) {
       final take = op.data.length;
       final slice = corrupt.sublist(
-          pos, pos + take > corrupt.length ? corrupt.length : pos + take);
+        pos,
+        pos + take > corrupt.length ? corrupt.length : pos + take,
+      );
       out.add(LiteralOp(Uint8List.fromList(slice)));
       pos += take;
     } else {
@@ -608,20 +677,26 @@ List<DeltaOp> _tamperLiterals(List<DeltaOp> ops, Uint8List corrupt) {
   return out;
 }
 
-Future<void> scenarioMeasure(Bench b, Uint8List image,
-    {required Uint8List? base, required String label}) async {
+Future<void> scenarioMeasure(
+  Bench b,
+  Uint8List image, {
+  required Uint8List? base,
+  required String label,
+}) async {
   info('\n== measure: $label ==');
   final t0 = DateTime.now();
   final run = await b.stageAndTransfer(image, base: base);
   final total = DateTime.now().difference(t0);
   final st = await b.status();
   info(
-      '  after transfer: state=${st?.state.name} off=${st?.offset}/${st?.size} '
-      'err=${st?.err}');
+    '  after transfer: state=${st?.state.name} off=${st?.offset}/${st?.size} '
+    'err=${st?.err}',
+  );
   check(
-      '$label reached a terminal state (ready or sha-rejected)',
-      st?.state == OtaPhase.ready || st?.state == OtaPhase.error,
-      'state=${st?.state.name} err=${st?.err}');
+    '$label reached a terminal state (ready or sha-rejected)',
+    st?.state == OtaPhase.ready || st?.state == OtaPhase.error,
+    'state=${st?.state.name} err=${st?.err}',
+  );
   if (st?.state == OtaPhase.ready) {
     // Timing runs never boot the image; scrap the staged slot.
     await b.cli('ota abort');
@@ -629,9 +704,11 @@ Future<void> scenarioMeasure(Bench b, Uint8List image,
   final kbps = run.delta.literalBytes == 0
       ? 0.0
       : (run.delta.literalBytes / 1024) / (total.inMilliseconds / 1000);
-  info('  MEASURE $label: ${_secs(total)} wall, '
-      '${run.delta.literalBytes}B literal, ${run.result.packetsSent} packets, '
-      '${run.result.retries} retries, ${kbps.toStringAsFixed(2)} KiB/s literal');
+  info(
+    '  MEASURE $label: ${_secs(total)} wall, '
+    '${run.delta.literalBytes}B literal, ${run.result.packetsSent} packets, '
+    '${run.result.retries} retries, ${kbps.toStringAsFixed(2)} KiB/s literal',
+  );
 }
 
 /// A correctly-formed OP_START aimed at another board must be refused (err=1),
@@ -650,14 +727,18 @@ Future<void> scenarioWrongTarget(Bench b, Uint8List image) async {
     targetId: otherId,
     token: arm.token,
   );
-  await b.link.sendBinaryRequest(
-      b.target, [reqTypeOta, startFrame.length, ...startFrame]);
+  await b.link.sendBinaryRequest(b.target, [
+    reqTypeOta,
+    startFrame.length,
+    ...startFrame,
+  ]);
   await Future<void>.delayed(const Duration(seconds: 3));
   var st = await b.status();
   check(
-      'wrong target refused with err=1',
-      st?.state == OtaPhase.idle && st?.err == otaErrTarget,
-      'state=${st?.state.name} err=${st?.err}');
+    'wrong target refused with err=1',
+    st?.state == OtaPhase.idle && st?.err == otaErrTarget,
+    'state=${st?.state.name} err=${st?.err}',
+  );
   // The arm is single-use but not consumed by a stranger's START.
   final realStart = buildStart(
     size: image.length,
@@ -665,12 +746,18 @@ Future<void> scenarioWrongTarget(Bench b, Uint8List image) async {
     targetId: targetIdForEnvironment(b.env),
     token: arm.token,
   );
-  await b.link.sendBinaryRequest(
-      b.target, [reqTypeOta, realStart.length, ...realStart]);
+  await b.link.sendBinaryRequest(b.target, [
+    reqTypeOta,
+    realStart.length,
+    ...realStart,
+  ]);
   await Future<void>.delayed(const Duration(seconds: 3));
   st = await b.status();
-  check('the real target is still accepted afterwards',
-      st?.state == OtaPhase.staging, 'state=${st?.state.name} err=${st?.err}');
+  check(
+    'the real target is still accepted afterwards',
+    st?.state == OtaPhase.staging,
+    'state=${st?.state.name} err=${st?.err}',
+  );
   await b.cli('ota abort');
 }
 
@@ -690,14 +777,18 @@ Future<void> scenarioExpiredArm(Bench b, Uint8List image) async {
     targetId: targetIdForEnvironment(b.env),
     token: arm.token,
   );
-  await b.link.sendBinaryRequest(
-      b.target, [reqTypeOta, startFrame.length, ...startFrame]);
+  await b.link.sendBinaryRequest(b.target, [
+    reqTypeOta,
+    startFrame.length,
+    ...startFrame,
+  ]);
   await Future<void>.delayed(const Duration(seconds: 3));
   final st = await b.status();
   check(
-      'expired arm refused with err=7',
-      st?.state == OtaPhase.idle && st?.err == otaErrToken,
-      'state=${st?.state.name} err=${st?.err}');
+    'expired arm refused with err=7',
+    st?.state == OtaPhase.idle && st?.err == otaErrToken,
+    'state=${st?.state.name} err=${st?.err}',
+  );
   await b.cli('ota abort');
 }
 
@@ -706,8 +797,9 @@ Future<void> scenarioExpiredArm(Bench b, Uint8List image) async {
 Future<void> scenarioCancel(Bench b, Uint8List image, {Uint8List? base}) async {
   info('\n== cancel mid-transfer ==');
   final ver = 'cancel-${_hex(_sha256(image)).substring(0, 6)}';
-  final stageReply =
-      await b.cli('ota stage ${image.length} ${_hex(_sha256(image))} $ver');
+  final stageReply = await b.cli(
+    'ota stage ${image.length} ${_hex(_sha256(image))} $ver',
+  );
   final arm = parseStageReply(stageReply);
   check('arm for cancel test', arm != null, stageReply);
   if (arm == null) return;
@@ -740,18 +832,26 @@ Future<void> scenarioCancel(Bench b, Uint8List image, {Uint8List? base}) async {
   info('  abort: $abortReply');
   var st = await b.status();
   check(
-      'node is idle after abort',
-      st?.state == OtaPhase.idle && st?.offset == 0,
-      'state=${st?.state.name} off=${st?.offset}');
+    'node is idle after abort',
+    st?.state == OtaPhase.idle && st?.offset == 0,
+    'state=${st?.state.name} off=${st?.offset}',
+  );
   // The slot was half-written: a fresh update must still work.
-  final again =
-      await b.cli('ota stage ${image.length} ${_hex(_sha256(image))} re$ver');
-  check('a fresh arm is accepted after a cancelled transfer',
-      parseStageReply(again) != null, again);
+  final again = await b.cli(
+    'ota stage ${image.length} ${_hex(_sha256(image))} re$ver',
+  );
+  check(
+    'a fresh arm is accepted after a cancelled transfer',
+    parseStageReply(again) != null,
+    again,
+  );
   await b.cli('ota abort');
   st = await b.status();
-  check('node back to idle', st?.state == OtaPhase.idle,
-      'state=${st?.state.name}');
+  check(
+    'node back to idle',
+    st?.state == OtaPhase.idle,
+    'state=${st?.state.name}',
+  );
 }
 
 /// Resume an already-staged full image after the driver process or transport
@@ -768,7 +868,8 @@ Future<void> scenarioResumeFull(Bench b, Uint8List image) async {
     throw StateError('node did not report next_expected');
   }
   info(
-      '  resuming at op $next, node has written ${st.offset}/${st.size} bytes');
+    '  resuming at op $next, node has written ${st.offset}/${st.size} bytes',
+  );
   final delta = computeDelta(Uint8List(0), image);
   final engine = OtaTransfer(
     link: b.link,
@@ -786,19 +887,24 @@ Future<void> scenarioResumeFull(Bench b, Uint8List image) async {
     resumeFrom: next,
   );
   final t = DateTime.now();
-  final result = await engine.run(onProgress: (p) {
-    if (p.opsApplied != null && p.opsApplied! % 200 == 0) {
-      stdout.write('\\r  progress ${p.opsApplied}/${p.opsTotal} ops    ');
-    }
-  });
+  final result = await engine.run(
+    onProgress: (p) {
+      if (p.opsApplied != null && p.opsApplied! % 200 == 0) {
+        stdout.write('\\r  progress ${p.opsApplied}/${p.opsTotal} ops    ');
+      }
+    },
+  );
   stdout.writeln('');
-  info('  resumed transfer ${_secs(DateTime.now().difference(t))}, '
-      '${result.packetsSent} packets, amplification ${result.amplificationLabel}');
+  info(
+    '  resumed transfer ${_secs(DateTime.now().difference(t))}, '
+    '${result.packetsSent} packets, amplification ${result.amplificationLabel}',
+  );
   final ready = await b.status();
   check(
-      'resumed full image reached ready',
-      ready?.state == OtaPhase.ready && ready?.err == 0,
-      'state=${ready?.state.name} off=${ready?.offset}/${ready?.size} err=${ready?.err}');
+    'resumed full image reached ready',
+    ready?.state == OtaPhase.ready && ready?.err == 0,
+    'state=${ready?.state.name} off=${ready?.offset}/${ready?.size} err=${ready?.err}',
+  );
   if (ready?.state != OtaPhase.ready) return;
   // A successful `ota apply` never flushes a reply (the node reboots inside
   // the command); the timeout is the expected race, verification follows.
@@ -809,8 +915,11 @@ Future<void> scenarioResumeFull(Bench b, Uint8List image) async {
   } on CompanionTimeoutException {
     applyTimedOut = true;
   }
-  check('resumed image apply accepted', applyTimedOut || isApplyReply(apply),
-      applyTimedOut ? 'reboot raced the reply (expected)' : apply);
+  check(
+    'resumed image apply accepted',
+    applyTimedOut || isApplyReply(apply),
+    applyTimedOut ? 'reboot raced the reply (expected)' : apply,
+  );
   await b.waitRebootAndLogin();
   final version = await b.cli('version');
   info('  running after apply: $version');
@@ -830,14 +939,20 @@ Future<void> scenarioRollback(Bench b) async {
   } on CompanionTimeoutException {
     applyTimedOut = true;
   }
-  check('rollback accepted', applyTimedOut || isRollbackReply(reply),
-      applyTimedOut ? 'reboot raced the reply (expected)' : reply);
+  check(
+    'rollback accepted',
+    applyTimedOut || isRollbackReply(reply),
+    applyTimedOut ? 'reboot raced the reply (expected)' : reply,
+  );
   await b.waitRebootAndLogin();
   final after = await b.cli('version');
   info('  version after:  $after');
   check('node came back on the previous image', after.isNotEmpty);
-  check('version changed after rollback', !after.contains(RegExp(r'bench-')),
-      after);
+  check(
+    'version changed after rollback',
+    !after.contains(RegExp(r'bench-')),
+    after,
+  );
 }
 
 // --- entry point ------------------------------------------------------------
@@ -866,6 +981,7 @@ Future<void> main(List<String> argv) async {
         ? null
         : Duration(milliseconds: int.parse(args['spacing']!)),
     routePath: routePath,
+    loginAttempts: int.parse(args['login-attempts'] ?? '8'),
   );
 
   await b.connect();
@@ -876,12 +992,15 @@ Future<void> main(List<String> argv) async {
   if (imagePath != null) image = File(imagePath).readAsBytesSync();
   Uint8List? base;
   if (basePath != null) base = File(basePath).readAsBytesSync();
-  info(routePath.trim().isEmpty
-      ? 'route: companion stored path'
-      : 'route: ${routePath.trim()}');
+  info(
+    routePath.trim().isEmpty
+        ? 'route: companion stored path'
+        : 'route: ${routePath.trim()}',
+  );
   if (image != null) {
     info(
-        'image: ${image.length} bytes sha=${_hex(_sha256(image)).substring(0, 16)}…');
+      'image: ${image.length} bytes sha=${_hex(_sha256(image)).substring(0, 16)}…',
+    );
   }
 
   try {
@@ -902,8 +1021,12 @@ Future<void> main(List<String> argv) async {
             await scenarioReject(b, image, base: base);
           case 'measure':
             if (image == null) throw StateError('measure needs --image');
-            await scenarioMeasure(b, image,
-                base: base, label: args['label'] ?? 'image');
+            await scenarioMeasure(
+              b,
+              image,
+              base: base,
+              label: args['label'] ?? 'image',
+            );
           case 'wrongtarget':
             if (image == null) throw StateError('wrongtarget needs --image');
             await scenarioWrongTarget(b, image);
@@ -931,7 +1054,8 @@ Future<void> main(List<String> argv) async {
 
   final failed = _checks.where((c) => !c.ok).toList();
   info(
-      '\n== summary: ${_checks.length - failed.length}/${_checks.length} checks passed ==');
+    '\n== summary: ${_checks.length - failed.length}/${_checks.length} checks passed ==',
+  );
   for (final c in failed) {
     info('  FAILED: ${c.name} ${c.detail}');
   }
@@ -952,3 +1076,7 @@ Map<String, String> _parseArgs(List<String> argv) {
   }
   return out;
 }
+
+/// Wait before sign-in retry [attempt] (from 0): 3 s doubling to 30 s.
+Duration loginBackoff(int attempt) =>
+    Duration(seconds: attempt >= 4 ? 30 : 3 << attempt);

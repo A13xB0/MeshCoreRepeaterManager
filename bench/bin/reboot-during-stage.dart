@@ -19,21 +19,26 @@ Future<void> main() async {
   const password = 'password';
   const env = 'Xiao_S3_WIO_repeater_observer';
   const totalSize = 4096;
-  final image =
-      Uint8List.fromList(List<int>.generate(totalSize, (i) => i & 0xff));
+  final image = Uint8List.fromList(
+    List<int>.generate(totalSize, (i) => i & 0xff),
+  );
   final sha = Uint8List.fromList(sha256.convert(image).bytes);
 
   final link = TcpDeviceLink(host: host);
   await link.connect();
   final client = CompanionClient(link);
-  final target =
-      (await client.listContacts()).firstWhere((c) => c.name.contains(name));
+  final target = (await client.listContacts()).firstWhere(
+    (c) => c.name.contains(name),
+  );
   final login = await client.login(target, password);
   if (!login.ok || !login.isAdmin) throw StateError('admin login failed');
   stdout.writeln(
-      'version before reboot: ${await client.remoteCli(target, 'version')}');
+    'version before reboot: ${await client.remoteCli(target, 'version')}',
+  );
   final stage = await client.remoteCli(
-      target, 'ota stage $totalSize ${_hex(sha)} reboot-interrupt');
+    target,
+    'ota stage $totalSize ${_hex(sha)} reboot-interrupt',
+  );
   final arm = parseStageReply(stage);
   stdout.writeln('stage: $stage');
   if (arm == null) throw StateError('stage refused');
@@ -49,7 +54,8 @@ Future<void> main() async {
   await link.sendBinaryRequest(target, [reqTypeOta, chunk.length, ...chunk]);
   await Future<void>.delayed(const Duration(seconds: 1));
   stdout.writeln(
-      'staged before reboot: ${await client.remoteCli(target, 'ota status')}');
+    'staged before reboot: ${await client.remoteCli(target, 'ota status')}',
+  );
   stdout.writeln('reboot: ${await client.remoteCli(target, 'reboot')}');
   await link.disconnect();
 
@@ -60,14 +66,17 @@ Future<void> main() async {
     try {
       await retry.connect();
       final c = CompanionClient(retry);
-      final t =
-          (await c.listContacts()).firstWhere((v) => v.name.contains(name));
+      final t = (await c.listContacts()).firstWhere(
+        (v) => v.name.contains(name),
+      );
       final l = await c.login(t, password);
       if (l.ok) {
         stdout.writeln(
-            'version after reboot: ${await c.remoteCli(t, 'version')}');
+          'version after reboot: ${await c.remoteCli(t, 'version')}',
+        );
         stdout.writeln(
-            'status after reboot: ${await c.remoteCli(t, 'ota status')}');
+          'status after reboot: ${await c.remoteCli(t, 'ota status')}',
+        );
         await retry.disconnect();
         return;
       }
