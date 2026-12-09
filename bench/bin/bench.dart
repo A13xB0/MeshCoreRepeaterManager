@@ -56,7 +56,7 @@ String _hex(List<int> bytes) =>
 /// first such drop measures nothing. The staged slot is scrapped before the
 /// retry so the node starts clean.
 Future<void> _runWithRetry(Bench b, Future<void> Function() body) async {
-  for (var attempt = 0; ; attempt++) {
+  for (var attempt = 0;; attempt++) {
     try {
       await body();
       return;
@@ -89,7 +89,7 @@ class Bench {
     required this.windowSize,
     required this.spacingOverride,
     this.routePath = '',
-    this.loginAttempts = 8,
+    this.linkAttempts = 8,
   });
 
   final String host;
@@ -125,7 +125,7 @@ class Bench {
     await client.drainMessages();
     // A companion that just had a session dropped can be slow to answer.
     List<Contact> contacts;
-    for (var attempt = 0; ; attempt++) {
+    for (var attempt = 0;; attempt++) {
       try {
         contacts = await client.listContacts();
         break;
@@ -160,31 +160,33 @@ class Bench {
     await applyRouteOverride();
   }
 
-  /// Sign-in attempts before a run gives up (`--login-attempts`).
-  final int loginAttempts;
+  /// Tries at a sign-in or an arm before a run gives up (`--link-attempts`).
+  final int linkAttempts;
 
-  Future<void> login() async {
-    // A login lost in flight says nothing about the node. Over a lossy relay
-    // a sign-in is a request and a reply each crossing every hop, so several
-    // can be lost in a row; and a resume after a dropped link has a staged
-    // session waiting that is worth far more than the wait. Back off, so a
-    // busy relay is not answered with more traffic. A rejection is an answer:
-    // the password will not change by asking again.
-    late LoginResult r;
-    for (var attempt = 0; ; attempt++) {
+  /// Run [step], retrying a lost exchange with [loginBackoff] up to
+  /// [linkAttempts] times. Over a lossy relay a request and its reply each
+  /// cross every hop, so several can be lost in a row, and a run that gives up
+  /// on the first few measures the dice rather than the route. Only a lost
+  /// exchange is retried: an answer, even a refusal, is returned.
+  Future<T> patiently<T>(String what, Future<T> Function() step) async {
+    for (var attempt = 0;; attempt++) {
       try {
-        r = await client.login(target, password);
-        break;
-      } catch (e) {
-        if (attempt + 1 >= loginAttempts) rethrow;
+        return await step();
+      } on CompanionException catch (e) {
+        if (attempt + 1 >= linkAttempts) rethrow;
         final wait = loginBackoff(attempt);
-        info(
-          '  login retry ${attempt + 1}/${loginAttempts - 1} '
-          '(${e.runtimeType}), next in ${wait.inSeconds} s',
-        );
+        info('  $what retry ${attempt + 1}/${linkAttempts - 1} '
+            '(${e.runtimeType}), next in ${wait.inSeconds} s');
         await Future<void>.delayed(wait);
       }
     }
+  }
+
+  Future<void> login() async {
+    // A login lost in flight says nothing about the node, and a resume after
+    // a dropped link has a staged session waiting that is worth far more than
+    // the wait. A rejection is an answer: the password will not change.
+    final r = await patiently('login', () => client.login(target, password));
     if (!r.ok) throw StateError('login rejected');
     if (!r.isAdmin) throw StateError('logged in but not as admin');
     info('logged in as admin');
@@ -223,9 +225,8 @@ class Bench {
     final route = OtaRoute.parsePathList(entered);
     return RouteTimingPolicy(
       radioParams: params,
-      hops: route.path.isEmpty
-          ? 0
-          : PathUtils.getHashCount(route.encodedPathLen),
+      hops:
+          route.path.isEmpty ? 0 : PathUtils.getHashCount(route.encodedPathLen),
     );
   }
 
@@ -317,7 +318,7 @@ class Bench {
   /// there. The node keeps its staged bytes and its arm is already consumed, so
   /// nothing is re-armed and nothing already written is sent again.
   Future<({TransferResult result, DeltaResult delta, OtaStageReply arm})>
-  stageAndTransfer(
+      stageAndTransfer(
     Uint8List image, {
     Uint8List? base,
     bool Function()? shouldCancel,
@@ -328,7 +329,10 @@ class Bench {
     final ver = 'bench-${_hex(_sha256(image)).substring(0, 8)}';
     final armSha = armShaOverride ?? _hex(_sha256(image));
     final t0 = DateTime.now();
-    final stageReply = await cli('ota stage ${image.length} $armSha $ver');
+    // Arming again replaces a pending arm, so an arm whose reply was lost is
+    // safe to repeat.
+    final stageReply = await patiently(
+        'arm', () => cli('ota stage ${image.length} $armSha $ver'));
     final arm = parseStageReply(stageReply);
     if (arm == null) throw StateError('staging refused: $stageReply');
     info(
@@ -981,7 +985,7 @@ Future<void> main(List<String> argv) async {
         ? null
         : Duration(milliseconds: int.parse(args['spacing']!)),
     routePath: routePath,
-    loginAttempts: int.parse(args['login-attempts'] ?? '8'),
+    linkAttempts: int.parse(args['link-attempts'] ?? '8'),
   );
 
   await b.connect();

@@ -50,7 +50,7 @@ Future<void> main(List<String> argv) async {
     final pkt = Packet.readFrom(raw.raw);
     print(
       'raw-rx: ${pkt == null ? 'unparsable' : 'type=0x${pkt.payloadType.toRadixString(16)} '
-                'route=${pkt.header & 3} payload=${_hex(pkt.payload)}'}',
+          'route=${pkt.header & 3} payload=${_hex(pkt.payload)}'}',
     );
   });
 
