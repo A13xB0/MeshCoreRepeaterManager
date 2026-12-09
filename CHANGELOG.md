@@ -12,6 +12,11 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
   install on an unrecognized repeater board, and which board a generic image
   is for, now list the boards alphabetically and carry a search bar. Typing
   narrows the list to the boards whose name contains the text, ignoring case.
+- **Path hash size.** The connected card shows the companion's path hash
+  size, and the repeater step warns when it is 1-byte, with a button to
+  switch the companion to 3-byte. Routes learned from 1-byte floods are
+  ambiguous, and repeaters that filter 1-byte paths drop every packet sent
+  on them. Nothing changes unless the button is pressed.
 - **Favourites.** A star on each repeater on the repeater step. Starred
   repeaters are listed first and remembered between launches.
 
@@ -59,6 +64,18 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 - **The transfer log is easier to read and can be copied.** The Transfer
   screen's log now uses a larger, whole-number font size so the text renders
   crisply, and its lines can be selected and copied on every platform.
+- **An update over a lossy relay no longer stops at "does not support
+  comparing".** The capability check before the comparison is now tried
+  three times instead of twice. Over a weak relay about one reply in three
+  can be lost, so two lost answers in a row were common, and the app then
+  blamed the firmware. When the repeater never answers, the error now says
+  so; "does not support comparing" is kept for a repeater that answers
+  without the feature.
+- **The comparison survives a lossy relay.** Each block-hash exchange is now
+  tried up to eight times instead of three. A comparison is dozens of
+  exchanges, so over a relay that loses about one reply in three it used to
+  fail with "no answer from the node" most of the way through.
+
 
 ## [1.3.0] - 2026-12-08
 
