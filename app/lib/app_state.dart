@@ -1344,6 +1344,10 @@ class AppState extends ChangeNotifier {
       link: link,
       contact: t,
       timeout: const Duration(seconds: 10),
+      // A comparison is dozens of exchanges. Over a relay that loses one
+      // reply in three, three tries each fail the whole comparison far too
+      // often; eight make a lost exchange about 1 in 3000.
+      retries: comparisonRetries,
       timing: timing,
     );
     try {
@@ -1413,6 +1417,9 @@ class AppState extends ChangeNotifier {
   /// Over a lossy relay one reply in three can be lost outright, so a single
   /// retry fails far too often.
   static const int nodeInfoAttempts = 3;
+
+  /// Tries per comparison exchange (block-hash request) before it fails.
+  static const int comparisonRetries = 8;
 
   /// Wait for each capability handshake try (raised by route timing).
   @visibleForTesting

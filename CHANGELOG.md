@@ -55,6 +55,10 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
   blamed the firmware. When the repeater never answers, the error now says
   so; "does not support comparing" is kept for a repeater that answers
   without the feature.
+- **The comparison survives a lossy relay.** Each block-hash exchange is now
+  tried up to eight times instead of three. A comparison is dozens of
+  exchanges, so over a relay that loses about one reply in three it used to
+  fail with "no answer from the node" most of the way through.
 
 
 ## [1.3.0] - 2026-12-08
