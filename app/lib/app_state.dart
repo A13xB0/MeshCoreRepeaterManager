@@ -2091,6 +2091,12 @@ class AppState extends ChangeNotifier {
 
       try {
         final transferTiming = await _timingFor(t);
+        // Selective acks are on only if the node says it has them, and over a
+        // lossy relay the sign-in probe is often lost. A lost answer is not a
+        // node without the feature: ask again rather than fall back silently.
+        if (nodeInfo == null) await retryNodeInfo();
+        final (selectiveAck, why) = selectiveAckFor(nodeInfo);
+        log_(why);
         await flow.transfer(
           target: t,
           contract: OtaStartContract(
@@ -2104,7 +2110,7 @@ class AppState extends ChangeNotifier {
           resumeFrom: resume?.nextExpected ?? 1,
           route: route,
           timing: transferTiming,
-          selectiveAck: nodeInfo?.supportsSelectiveAck ?? false,
+          selectiveAck: selectiveAck,
           onProgress: (p) {
             progress = p;
             notifyListeners();
@@ -2833,4 +2839,20 @@ class OfflineVersion {
   /// How many images the whole version has; equal to [entries.length] when
   /// the catalog is unavailable.
   final int totalAssets;
+}
+
+/// Whether a transfer uses selective acks, and the log line that says so. A
+/// node that never answered the handshake is told apart from one without the
+/// feature, because the first is a lost frame and the second is old firmware.
+(bool, String) selectiveAckFor(OtaNodeInfo? info) {
+  if (info == null) {
+    return (
+      false,
+      'selective acks: off (the node did not answer the handshake)'
+    );
+  }
+  if (!info.supportsSelectiveAck) {
+    return (false, 'selective acks: off (this node does not support them)');
+  }
+  return (true, 'selective acks: on');
 }
