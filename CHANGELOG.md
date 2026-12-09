@@ -28,6 +28,16 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 - **Favourites.** A star on each repeater on the repeater step. Starred
   repeaters are listed first and remembered between launches.
 
+### Fixed
+
+- **An update over a lossy relay no longer stops at "does not support
+  comparing".** The capability check before the comparison is now tried
+  three times instead of twice. Over a weak relay about one reply in three
+  can be lost, so two lost answers in a row were common, and the app then
+  blamed the firmware. When the repeater never answers, the error now says
+  so; "does not support comparing" is kept for a repeater that answers
+  without the feature.
+
 ## [1.3.0] - 2026-12-08
 
 later
