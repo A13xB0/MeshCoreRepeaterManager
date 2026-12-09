@@ -17,6 +17,8 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
   switch the companion to 3-byte. Routes learned from 1-byte floods are
   ambiguous, and repeaters that filter 1-byte paths drop every packet sent
   on them. Nothing changes unless the button is pressed.
+- **Favourites.** A star on each repeater on the repeater step. Starred
+  repeaters are listed first and remembered between launches.
 
 ### Changed
 
