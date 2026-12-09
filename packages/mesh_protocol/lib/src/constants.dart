@@ -72,6 +72,9 @@ const int cmdFactoryReset = 51;
 const int cmdSendPathDiscoveryReq = 52;
 const int cmdSendRawPacket = 65;
 const int cmdSetFloodScope = 54;
+
+/// Length of a region scope (transport) key.
+const int floodScopeKeySize = 16;
 const int cmdSendControlData = 55;
 const int cmdGetStats = 56;
 const int cmdSendAnonReq = 57;

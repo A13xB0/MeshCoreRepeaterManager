@@ -440,7 +440,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   app.contactsLoading
                       ? 'Loading contacts from the companion…'
                       : '${app.contacts.length} contacts known to the '
-                          'companion.',
+                          'companion.'
+                          '${app.companionPathHashMode == null ? '' : ' Path hashes: ${app.companionPathHashMode! + 1}-byte.'}',
                   style:
                       const TextStyle(color: OtaTheme.textMuted, fontSize: 12),
                 ),

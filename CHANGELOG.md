@@ -6,6 +6,38 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 
 ## [Unreleased]
 
+### Added
+
+- **Find a new route.** After a sign-in gets no answer, the sign-in step
+  offers to clear the companion's saved route and sign in by flood. A
+  repeater replies on the route it last learned back to this companion; when
+  a relay on it has gone, every reply is lost. The flood sign-in makes it
+  learn a fresh route, and the companion learns one to it. The step now also
+  shows the saved route.
+- **Flood scope (opt-in).** A region on the sign-in step (e.g. `sco`) that
+  the app scopes its own floods to. Meshes whose repeaters refuse unscoped
+  floods (`region denyf *`) drop a sign-in with no saved route at the first
+  hop. The scope is applied only around the app's flooded requests and the
+  companion is put back to its default scope afterwards. Blank keeps today's
+  behaviour.
+- **Path hash size.** The connected card shows the companion's path hash
+  size, and the repeater step warns when it is 1-byte, with a button to
+  switch the companion to 3-byte. Routes learned from 1-byte floods are
+  ambiguous, and repeaters that filter 1-byte paths drop every packet sent
+  on them. Nothing changes unless the button is pressed.
+- **Favourites.** A star on each repeater on the repeater step. Starred
+  repeaters are listed first and remembered between launches.
+
+### Fixed
+
+- **An update over a lossy relay no longer stops at "does not support
+  comparing".** The capability check before the comparison is now tried
+  three times instead of twice. Over a weak relay about one reply in three
+  can be lost, so two lost answers in a row were common, and the app then
+  blamed the firmware. When the repeater never answers, the error now says
+  so; "does not support comparing" is kept for a repeater that answers
+  without the feature.
+
 ## [1.3.0] - 2026-12-08
 
 later

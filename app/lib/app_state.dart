@@ -130,6 +130,10 @@ class AppState extends ChangeNotifier {
   ConnectionPhase connectionPhase = ConnectionPhase.disconnected;
   String? connectError;
   String companionName = '';
+
+  /// The companion's path hash mode (0 = 1-byte, 1 = 2-byte, 2 = 3-byte), or
+  /// null when it does not report one (protocol before v10).
+  int? companionPathHashMode;
   String? _bleDeviceId;
   BluetoothDevice? _bleDevice;
 
@@ -202,6 +206,9 @@ class AppState extends ChangeNotifier {
   String? radio2Status;
 
   bool probing = false;
+
+  /// True while [findNewRoute] clears the saved route and signs in by flood.
+  bool findingRoute = false;
   String? probeError;
 
   bool get otaSupported => nodeStatus != null;
@@ -320,6 +327,23 @@ class AppState extends ChangeNotifier {
   /// already saved on this device. Persisted, because the field is exactly
   /// where the setting matters (no signal, app restarted).
   bool offlineMode = false;
+
+  /// Opt-in: a region (e.g. `sco`) the app scopes its own floods to, for
+  /// meshes whose repeaters refuse unscoped floods (`region denyf *`).
+  /// Empty leaves the companion's scope alone.
+  String floodScope = '';
+
+  /// Public keys (lowercase hex) of starred repeaters. Starred repeaters are
+  /// listed first on the repeater step.
+  Set<String> favourites = {};
+
+  bool isFavourite(Contact c) =>
+      favourites.contains(c.publicKeyHex.toLowerCase());
+
+  /// [list] with starred contacts first, each group in its original order.
+  List<Contact> favouritesFirst(List<Contact> list) =>
+      [...list.where(isFavourite), ...list.where((c) => !isFavourite(c))];
+
   File? _settingsFile;
 
   /// The release currently being saved for offline use (a second save waits).
@@ -487,6 +511,15 @@ class AppState extends ChangeNotifier {
       if (await _settingsFile!.exists()) {
         final decoded = jsonDecode(await _settingsFile!.readAsString());
         if (decoded is Map && decoded['offline'] == true) offlineMode = true;
+        final scope = decoded is Map ? decoded['floodScope'] : null;
+        if (scope is String && validFloodScope(scope)) floodScope = scope;
+        final starred = decoded is Map ? decoded['favourites'] : null;
+        if (starred is List) {
+          favourites = {
+            for (final k in starred)
+              if (k is String && RegExp(r'^[0-9a-f]{64}$').hasMatch(k)) k
+          };
+        }
       }
     } catch (_) {
       // Settings are a convenience; a read failure must not stop the app.
@@ -512,16 +545,76 @@ class AppState extends ChangeNotifier {
     if (offlineMode == value) return;
     offlineMode = value;
     notifyListeners();
+    await _writeSettings();
+    if (!offlineMode && catalog == null) unawaited(loadCatalog());
+  }
+
+  /// A region name: letters, digits and dashes, with an optional leading `#`.
+  static bool validFloodScope(String value) =>
+      RegExp(r'^#?[A-Za-z0-9-]{1,30}$').hasMatch(value.trim());
+
+  /// Set the flood scope region. Empty turns scoping off. Returns false (and
+  /// keeps the old value) when [value] is not a region name.
+  Future<bool> setFloodScope(String value) async {
+    final v = value.trim().replaceFirst(RegExp(r'^#'), '').toLowerCase();
+    if (v.isNotEmpty && !validFloodScope(v)) return false;
+    if (v == floodScope) return true;
+    floodScope = v;
+    notifyListeners();
+    await _writeSettings();
+    return true;
+  }
+
+  /// Run [action] with the companion's floods scoped to [floodScope], then
+  /// reset the companion to its default scope. Does nothing extra when no
+  /// region is set or [floods] is false (the request goes direct).
+  Future<T> _withFloodScope<T>(bool floods, Future<T> Function() action) async {
+    final link = _link;
+    if (!floods || floodScope.isEmpty || link == null) return action();
+    try {
+      await link.setFloodScope(floodScopeKeyFor(floodScope));
+      log_('floods scoped to #$floodScope');
+    } catch (e) {
+      log_('could not scope floods to #$floodScope: $e');
+      return action();
+    }
+    try {
+      return await action();
+    } finally {
+      try {
+        await link.setFloodScope(null);
+      } catch (_) {
+        // The companion keeps the scope until it reconnects; harmless.
+      }
+    }
+  }
+
+  /// Star or unstar a repeater.
+  Future<void> toggleFavourite(Contact c) async {
+    final key = c.publicKeyHex.toLowerCase();
+    favourites = {...favourites};
+    if (!favourites.remove(key)) favourites.add(key);
+    notifyListeners();
+    await _writeSettings();
+  }
+
+  /// Every persisted setting, written together so one switch never drops
+  /// another.
+  Map<String, Object?> _settingsJson() => {
+        'offline': offlineMode,
+        'floodScope': floodScope,
+        'favourites': favourites.toList()..sort(),
+      };
+
+  Future<void> _writeSettings() async {
     try {
       final file = _settingsFile;
       if (file != null) {
-        await file.writeAsString(jsonEncode({'offline': offlineMode}),
-            flush: true);
+        await file.writeAsString(jsonEncode(_settingsJson()), flush: true);
       }
     } catch (_) {
-      // Best effort: the switch still works for this session.
+      // Best effort: the setting still works for this session.
     }
-    if (!offlineMode && catalog == null) unawaited(loadCatalog());
   }
 
   // ---------------- connection ----------------
@@ -589,8 +682,27 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       companionName = '';
     }
+    try {
+      final device = await link.deviceInfo();
+      companionPathHashMode =
+          device.firmwareVerCode >= 10 ? device.pathHashMode : null;
+    } catch (_) {
+      companionPathHashMode = null;
+    }
     await _refreshContacts();
     connectionPhase = ConnectionPhase.connected;
+    notifyListeners();
+  }
+
+  /// Switch the companion's path hashes to [mode] (2 = 3-byte). The routes
+  /// it learns from its own floods use this size, and many repeaters drop
+  /// 1-byte paths as ambiguous. Saved on the companion.
+  Future<void> setCompanionPathHashMode(int mode) async {
+    final link = _link;
+    if (link == null) return;
+    await link.setPathHashMode(mode);
+    companionPathHashMode = mode;
+    log_('companion path hashes set to ${mode + 1}-byte');
     notifyListeners();
   }
 
@@ -638,6 +750,7 @@ class AppState extends ChangeNotifier {
     radio2Preset = null;
     companionName = '';
     companionPreset = null;
+    companionPathHashMode = null;
     manualRoutePath = '';
     _resetWifiFacts();
   }
@@ -752,7 +865,9 @@ class AppState extends ChangeNotifier {
     probeError = null;
     notifyListeners();
     try {
-      final status = await flow.probe(t, secret);
+      // With no saved route the sign-in floods: scope it if a region is set.
+      final status =
+          await _withFloodScope(!t.hasDirectRoute, () => flow.probe(t, secret));
       nodeStatus = status;
       // The handshake confirms the node's board and capabilities, but a node
       // without it can still take a WiFi update.
@@ -818,6 +933,49 @@ class AppState extends ChangeNotifier {
       probeError = '$e';
     } finally {
       probing = false;
+      notifyListeners();
+    }
+  }
+
+  /// Clear the companion's saved route to the target and sign in again by
+  /// flood.
+  ///
+  /// A repeater answers a direct sign-in on the route it last learned back
+  /// to this companion. When a relay on that route has gone (moved, switched
+  /// off, renamed), every reply is lost and sign-in times out even though the
+  /// request arrives. A flood sign-in makes the repeater forget that route
+  /// and send a fresh one back with its reply, and the companion learns the
+  /// route to the repeater from it. Costs one flooded request.
+  Future<void> findNewRoute() async {
+    final t = target;
+    final link = _link;
+    if (t == null || link == null || probing) return;
+    findingRoute = true;
+    notifyListeners();
+    try {
+      log_('clearing the saved route to ${t.name} and signing in by flood');
+      await link.setContactPath(t, path: const [], encodedPathLen: -1);
+      t
+        ..outPathLen = -1
+        ..outPath = Uint8List(0);
+      manualRoutePath = '';
+      await probe();
+      // Pick up the route the companion learned from the reply.
+      await _refreshContacts();
+      final learned = _contactFor(t.publicKeyHex);
+      if (learned != null) {
+        t
+          ..outPathLen = learned.outPathLen
+          ..outPath = learned.outPath;
+        log_(learned.hasDirectRoute
+            ? 'new route to ${t.name}: '
+                '${PathUtils.getHashCount(learned.outPathLen)} hop(s)'
+            : 'no route learned to ${t.name} yet');
+      }
+    } catch (e) {
+      probeError = 'Could not clear the saved route: $e';
+    } finally {
+      findingRoute = false;
       notifyListeners();
     }
   }
@@ -1264,16 +1422,7 @@ class AppState extends ChangeNotifier {
         notifyListeners();
       }
     }
-    if (!blockHashSupported) {
-      // The 2 s sign-in probe can expire on slow narrow presets even when
-      // the node does answer; give it one longer chance before refusing.
-      final retried = await retryNodeInfo();
-      if (!retried || !blockHashSupported) {
-        throw UpdateFlowException(
-            'This repeater does not support comparing its running image. '
-            'Update its firmware over USB first.');
-      }
-    }
+    await ensureComparable();
     clearComparison();
     comparing = true;
     notifyListeners();
@@ -1326,20 +1475,54 @@ class AppState extends ChangeNotifier {
   /// Give the handshake another, longer chance before asking the operator to
   /// name the board. Sign-in's 2 s probe is often too short over a mesh, and
   /// the node's own target id is better than any guess from a file name.
-  Future<bool> retryNodeInfo() async {
+  Future<bool> retryNodeInfo({int attempts = nodeInfoAttempts}) async {
     final t = target;
     final flow = _flow;
     if (t == null || flow == null) return false;
     final timing = await _timingFor(t);
-    final info = await flow.tryNodeInfo(
-      t,
-      timeout: const Duration(seconds: 8),
-      timing: timing,
-    );
-    if (info == null) return false;
-    nodeInfo = info;
-    notifyListeners();
-    return true;
+    for (var i = 1; i <= attempts; i++) {
+      final info = await flow.tryNodeInfo(
+        t,
+        timeout: nodeInfoRetryTimeout,
+        timing: timing,
+      );
+      if (info != null) {
+        nodeInfo = info;
+        notifyListeners();
+        return true;
+      }
+      if (i < attempts) log_('capability check: no answer, asking again');
+    }
+    return false;
+  }
+
+  /// Tries of the capability handshake (OP_INFO) before an update gives up.
+  /// Over a lossy relay one reply in three can be lost outright, so a single
+  /// retry fails far too often.
+  static const int nodeInfoAttempts = 3;
+
+  /// Wait for each capability handshake try (raised by route timing).
+  @visibleForTesting
+  Duration nodeInfoRetryTimeout = const Duration(seconds: 8);
+
+  /// Make sure the target can hash its running image for the comparison.
+  /// A node that never answered is retried; one that answered without the
+  /// feature is refused. The two failures get different messages: "no
+  /// answer" is a radio problem, not a firmware one.
+  @visibleForTesting
+  Future<void> ensureComparable() async {
+    if (blockHashSupported) return;
+    if (nodeInfo == null && !await retryNodeInfo()) {
+      throw UpdateFlowException(
+          'No answer from the repeater to the capability check after '
+          '$nodeInfoAttempts tries. The link is probably losing packets: '
+          'try again, or pick a stronger route.');
+    }
+    if (!blockHashSupported) {
+      throw UpdateFlowException(
+          'This repeater does not support comparing its running image. '
+          'Update its firmware over USB first.');
+    }
   }
 
   /// Use [env] as the board of the selected image for this session.
