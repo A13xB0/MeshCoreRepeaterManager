@@ -729,6 +729,11 @@ class BleDeviceLink
   }
 
   @override
+  Future<void> setFloodScope(List<int>? key) async {
+    await _requestOk(DeviceFrames.setFloodScope(key));
+  }
+
+  @override
   Future<String> runCliCommand(String command) async {
     final frame = await _request(
       DeviceFrames.runCliCommand(command),
