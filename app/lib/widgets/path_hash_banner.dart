@@ -59,7 +59,9 @@ class _PathHashBannerState extends State<PathHashBanner> {
                 'Routes learned with 1-byte hashes are ambiguous, and '
                 'repeaters that filter 1-byte paths drop everything sent on '
                 'them, so sign-ins and updates get no answer. 3-byte hashes '
-                'avoid both. The setting is saved on the companion.',
+                'avoid both. The setting is saved on the companion. Routes '
+                'already saved keep their 1-byte hashes until they are '
+                'relearned.',
                 style: TextStyle(
                     color: OtaTheme.textMuted, fontSize: 12, height: 1.4),
               ),
