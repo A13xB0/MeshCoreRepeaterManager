@@ -144,6 +144,10 @@ class AppState extends ChangeNotifier {
   ConnectionPhase connectionPhase = ConnectionPhase.disconnected;
   String? connectError;
   String companionName = '';
+
+  /// The companion's path hash mode (0 = 1-byte, 1 = 2-byte, 2 = 3-byte), or
+  /// null when it does not report one (protocol before v10).
+  int? companionPathHashMode;
   String? _bleDeviceId;
   BluetoothDevice? _bleDevice;
 
@@ -616,6 +620,13 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       companionName = '';
     }
+    try {
+      final device = await link.deviceInfo();
+      companionPathHashMode =
+          device.firmwareVerCode >= 10 ? device.pathHashMode : null;
+    } catch (_) {
+      companionPathHashMode = null;
+    }
     await _refreshContacts();
     connectionPhase = ConnectionPhase.connected;
     notifyListeners();
@@ -660,6 +671,18 @@ class AppState extends ChangeNotifier {
         updatePhase == UpdatePhase.verifying;
     if (!midTransfer) await _refreshContacts();
     if (identical(_link, link)) notifyListeners();
+  }
+
+  /// Switch the companion's path hashes to [mode] (2 = 3-byte). The routes
+  /// it learns from its own floods use this size, and many repeaters drop
+  /// 1-byte paths as ambiguous. Saved on the companion.
+  Future<void> setCompanionPathHashMode(int mode) async {
+    final link = _link;
+    if (link == null) return;
+    await link.setPathHashMode(mode);
+    companionPathHashMode = mode;
+    log_('companion path hashes set to ${mode + 1}-byte');
+    notifyListeners();
   }
 
   Future<void> disconnect() async {
@@ -709,6 +732,7 @@ class AppState extends ChangeNotifier {
     radio2Preset = null;
     companionName = '';
     companionPreset = null;
+    companionPathHashMode = null;
     manualRoutePath = '';
     _resetWifiFacts();
   }

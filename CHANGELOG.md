@@ -12,6 +12,11 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
   install on an unrecognized repeater board, and which board a generic image
   is for, now list the boards alphabetically and carry a search bar. Typing
   narrows the list to the boards whose name contains the text, ignoring case.
+- **Path hash size.** The connected card shows the companion's path hash
+  size, and the repeater step warns when it is 1-byte, with a button to
+  switch the companion to 3-byte. Routes learned from 1-byte floods are
+  ambiguous, and repeaters that filter 1-byte paths drop every packet sent
+  on them. Nothing changes unless the button is pressed.
 
 ### Changed
 
