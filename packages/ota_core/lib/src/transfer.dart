@@ -588,9 +588,16 @@ class OtaTransfer {
     // been applied: a node reporting `frames.length` is still waiting for it,
     // and accepting that ended a transfer whose OP_END was lost with nothing
     // verified and nothing left to re-send it.
+    //
+    // Firmware before v1.18.0-dev.8 never advances past OP_END, so it reports
+    // `frames.length` for ever. Without selective acks the node may be that
+    // old: after [legacyEndResends] re-sends of OP_END alone it is taken to
+    // be, and the staged image is left to the status check that follows.
+    // Every node with selective acks is newer, so it gets no such allowance.
     final target = windowEnd < wireOps.frames.length
         ? windowEnd + 1
         : wireOps.frames.length + 1;
+    var endResends = 0;
     // First op of this window: what a stalled node still needs starts here.
     var missing = windowStart + 1;
     _lastHave = 0;
@@ -647,6 +654,11 @@ class OtaTransfer {
         continue;
       }
       if (report.nextExpected >= target) return report.nextExpected;
+      if (report.nextExpected == wireOps.frames.length &&
+          target == wireOps.frames.length + 1 &&
+          endResends >= legacyEndResends) {
+        return report.nextExpected;
+      }
       if (report.nextExpected > missing) {
         missing = report.nextExpected; // it committed more: it is catching up
         stalledAsks = 0;
@@ -663,6 +675,7 @@ class OtaTransfer {
       // and never get through; one extra frame (which the node drops as an
       // already-applied seq) shifts the phase. Costs ~180 bytes only while
       // stalled.
+      if (missing == wireOps.frames.length) endResends++;
       if (rounds.isOdd && resumeIdx > windowStart) resumeIdx--;
       for (var i = resumeIdx; i < windowEnd && i < wireOps.frames.length; i++) {
         _throwIfCancelled();
@@ -687,6 +700,10 @@ class OtaTransfer {
 
   int _lastHave = 0;
   int _progressAsks = 0;
+
+  /// Re-sends of OP_END alone, without selective acks, before a node still
+  /// waiting for it is taken to be firmware that never advances past it.
+  static const legacyEndResends = 2;
 
   /// Send OP_ASK and wait for the corresponding OP_REPORT. Leaves [_lastReport]
   /// null when no report arrives within [askTimeout].

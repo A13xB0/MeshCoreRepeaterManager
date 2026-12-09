@@ -45,6 +45,14 @@ class FakeOtaNode {
   int commitPerAsk = 1 << 30;
   int asks = 0;
 
+  /// Firmware before v1.18.0-dev.8: OP_END stages the image but leaves the
+  /// watermark where it was.
+  bool legacyEnd = false;
+
+  /// Lose the first OP_END on the air, as a lossy relay would.
+  bool loseFirstEnd = false;
+  int endsSeen = 0;
+
   bool get stagingArmed =>
       state == FakeNodeState.staging || state == FakeNodeState.ready;
   int get nextExpected => _expect & 0xFFFF;
@@ -229,9 +237,11 @@ class FakeOtaNode {
     }
 
     if (op == otaOpEnd) {
+      if (loseFirstEnd && endsSeen++ == 0) return const [];
       final digest = sha256.convert(stagedImage).bytes;
       if (_bytesEqual(digest, _expectedSha)) {
         state = FakeNodeState.ready;
+        if (legacyEnd) return const [];
         // The firmware advances next_expected after every op that did not
         // error, OP_END included (`if (_state != State::Error) _expect++;`).
         // OP_END is not one of the ops the app counts, so the watermark ends
@@ -564,6 +574,51 @@ void main() {
       final transfer =
           harness.makeTransfer(target: target, base: base, selectiveAck: true);
       await expectLater(transfer.run(), throwsA(isA<OtaTransferException>()));
+    });
+  });
+
+  group('the final window', () {
+    Future<(OtaTransfer, _Harness)> setUp({required bool sack}) async {
+      final harness = _Harness();
+      final base =
+          Uint8List.fromList(List<int>.generate(4096, (i) => (i * 7) & 0xFF));
+      final target = _mutate(base, Random(11), edits: 20);
+      harness.wire(base: base, target: target);
+      harness.node.sackDepth = sack ? 16 : 0;
+      return (
+        harness.makeTransfer(target: target, base: base, selectiveAck: sack),
+        harness
+      );
+    }
+
+    // Older firmware never advances past OP_END. Waiting for it to would
+    // re-send OP_END until the rounds ran out and fail a staged, verified
+    // image.
+    test('a node from before v1.18.0-dev.8 still finishes', () async {
+      final (transfer, harness) = await setUp(sack: false);
+      harness.node.legacyEnd = true;
+      await transfer.run();
+      expect(harness.node.state, FakeNodeState.ready);
+    });
+
+    // Current firmware without selective acks: a lost OP_END is re-sent too,
+    // rather than the transfer ending with nothing verified.
+    test('without selective acks a lost OP_END is still re-sent', () async {
+      final (transfer, harness) = await setUp(sack: false);
+      harness.node.loseFirstEnd = true;
+      await transfer.run();
+      expect(harness.node.endsSeen, greaterThan(1));
+      expect(harness.node.state, FakeNodeState.ready);
+    });
+
+    // A node with selective acks is newer, and one still waiting for OP_END
+    // after the last window has not finished: the lost OP_END is re-sent.
+    test('with selective acks a lost OP_END is re-sent', () async {
+      final (transfer, harness) = await setUp(sack: true);
+      harness.node.loseFirstEnd = true;
+      await transfer.run();
+      expect(harness.node.endsSeen, greaterThan(1));
+      expect(harness.node.state, FakeNodeState.ready);
     });
   });
 

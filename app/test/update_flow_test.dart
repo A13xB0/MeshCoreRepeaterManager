@@ -581,6 +581,9 @@ class _FakeCompanion {
       final digest = sha256.convert(_staging!.sublist(0, _written)).bytes;
       _ready = _bytesEqual(digest, _expectedSha);
       if (!_ready) _error = 4;
+      // As the firmware does from v1.18.0-dev.8: a verified OP_END advances
+      // the watermark too.
+      if (_ready) _expect++;
       return const [];
     }
     return const [];
