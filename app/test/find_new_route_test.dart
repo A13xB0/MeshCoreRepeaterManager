@@ -194,6 +194,11 @@ void main() {
 
   testWidgets('find a new route is offered only after an unanswered sign-in',
       (tester) async {
+    // Tall viewport: the sign-in list is lazy, and the find-route card sits
+    // below the flood-scope panel.
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     final refused = screenApp(_node(hops: 1, firstHop: 0xC8));
     refused.probeError = 'login refused';
     await tester.pumpWidget(wrap(refused, const LoginScreen()));
