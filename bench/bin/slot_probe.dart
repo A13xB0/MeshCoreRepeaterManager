@@ -16,8 +16,9 @@ Future<void> main() async {
   const password = 'password';
   const env = 'Xiao_S3_WIO_repeater_observer';
   const size = 4000000;
-  final sha =
-      Uint8List(32); // any well-formed digest: slot-size check comes first
+  final sha = Uint8List(
+    32,
+  ); // any well-formed digest: slot-size check comes first
 
   final link = TcpDeviceLink(host: host);
   await link.connect();

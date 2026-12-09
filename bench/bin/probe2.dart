@@ -23,8 +23,10 @@ Future<void> main(List<String> argv) async {
   final image = File(a['image']!).readAsBytesSync();
   final ops = a['ops'] ?? 'copy';
 
-  final link =
-      TcpDeviceLink(host: a['host']!, port: int.parse(a['port'] ?? '5000'));
+  final link = TcpDeviceLink(
+    host: a['host']!,
+    port: int.parse(a['port'] ?? '5000'),
+  );
   await link.connect();
   final client = CompanionClient(link);
 
@@ -38,9 +40,11 @@ Future<void> main(List<String> argv) async {
     final raw = RawRxFrame.parse(frame);
     final pkt = raw == null ? null : Packet.readFrom(raw.raw);
     if (pkt == null) return;
-    print('  RX: type=0x${pkt.payloadType.toRadixString(16)} '
-        'route=${pkt.header & 3} len=${pkt.payload.length} '
-        'payload=${_hex(pkt.payload)}');
+    print(
+      '  RX: type=0x${pkt.payloadType.toRadixString(16)} '
+      'route=${pkt.header & 3} len=${pkt.payload.length} '
+      'payload=${_hex(pkt.payload)}',
+    );
   });
 
   final contacts = await client.listContacts();
@@ -48,8 +52,10 @@ Future<void> main(List<String> argv) async {
   await client.login(target, a['password'] ?? 'password');
 
   final shaHex = _hex(_sha(image));
-  final stage = await client.remoteCli(target,
-      'ota stage ${image.length} $shaHex probe2-${shaHex.substring(0, 6)}');
+  final stage = await client.remoteCli(
+    target,
+    'ota stage ${image.length} $shaHex probe2-${shaHex.substring(0, 6)}',
+  );
   final arm = parseStageReply(stage);
   print('stage: $stage');
   if (arm == null) exit(1);
@@ -70,14 +76,18 @@ Future<void> main(List<String> argv) async {
   ).frames;
   final first = frames.first;
   print(
-      'first op: ${first.length} B payload, op=0x${first[2].toRadixString(16)}');
+    'first op: ${first.length} B payload, op=0x${first[2].toRadixString(16)}',
+  );
   await link.sendBinaryRequest(target, [reqTypeOta, first.length, ...first]);
   print('sent op seq=${first[3] | (first[4] << 8)}');
   await Future<void>.delayed(const Duration(seconds: 2));
 
   final ask = buildAsk();
-  final sent =
-      await link.sendBinaryRequest(target, [reqTypeOta, ask.length, ...ask]);
+  final sent = await link.sendBinaryRequest(target, [
+    reqTypeOta,
+    ask.length,
+    ...ask,
+  ]);
   print('sent OP_ASK (tag=${sent.tag})');
   await Future<void>.delayed(const Duration(seconds: 4));
 

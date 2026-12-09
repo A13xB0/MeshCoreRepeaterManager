@@ -49,22 +49,26 @@ Future<void> main(List<String> argv) async {
     }
     final pkt = Packet.readFrom(raw.raw);
     print(
-        'raw-rx: ${pkt == null ? 'unparsable' : 'type=0x${pkt.payloadType.toRadixString(16)} '
-            'route=${pkt.header & 3} payload=${_hex(pkt.payload)}'}');
+      'raw-rx: ${pkt == null ? 'unparsable' : 'type=0x${pkt.payloadType.toRadixString(16)} '
+          'route=${pkt.header & 3} payload=${_hex(pkt.payload)}'}',
+    );
   });
 
   final contacts = await client.listContacts();
   final target = contacts.firstWhere(
-      (c) => c.name.toLowerCase().contains((a['contact'] ?? '').toLowerCase()),
-      orElse: () => contacts.firstWhere((c) => c.advType == advTypeRepeater));
+    (c) => c.name.toLowerCase().contains((a['contact'] ?? '').toLowerCase()),
+    orElse: () => contacts.firstWhere((c) => c.advType == advTypeRepeater),
+  );
   print('target: ${target.name}');
 
   final login = await client.login(target, password);
   print('login: ok=${login.ok} admin=${login.isAdmin}');
 
   final shaHex = _hex(_sha(image));
-  final stage = await client.remoteCli(target,
-      'ota stage ${image.length} $shaHex probe-${shaHex.substring(0, 6)}');
+  final stage = await client.remoteCli(
+    target,
+    'ota stage ${image.length} $shaHex probe-${shaHex.substring(0, 6)}',
+  );
   print('stage: $stage');
   final arm = parseStageReply(stage);
   if (arm == null) exit(1);
@@ -78,8 +82,9 @@ Future<void> main(List<String> argv) async {
     token: arm.token,
   );
   print(
-      'sending OP_START ${start.length} B, target=${targetIdForEnvironment(env)} '
-      '(0x${targetIdForEnvironment(env).toRadixString(16)})');
+    'sending OP_START ${start.length} B, target=${targetIdForEnvironment(env)} '
+    '(0x${targetIdForEnvironment(env).toRadixString(16)})',
+  );
   await link.sendBinaryRequest(target, [reqTypeOta, start.length, ...start]);
 
   await Future<void>.delayed(const Duration(seconds: 6));
