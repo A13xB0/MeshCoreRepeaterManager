@@ -391,6 +391,7 @@ class OtaTransfer {
     this.shouldCancel,
     this.adaptivePacing = true,
     this.onLog,
+    this.selectiveAck = false,
     RouteTimingPolicy? timing,
   })  : timing = timing,
         windowSize = windowSize ??
@@ -518,6 +519,17 @@ class OtaTransfer {
   /// Checked alongside [cancel] at every op boundary — lets a UI bind a
   /// cancel flag without holding a reference to this engine.
   final bool Function()? shouldCancel;
+
+  /// Ask with `OP_ASK_SACK` and re-send only the ops the node reports
+  /// missing. Set it only for a node that advertises `otaFeatSack`: one that
+  /// does not drops the ask unanswered, and the transfer fails for want of
+  /// reports.
+  ///
+  /// Without it, a node drops every op that arrives past a gap, so one lost
+  /// op costs the rest of its window. Over a lossy relay that is most of the
+  /// airtime: on a route losing a third of its frames, a window of twelve
+  /// re-sent from the first loss sends each op about twice.
+  final bool selectiveAck;
 
   /// Awaited at a window boundary, before the next window is sent. Unlike
   /// `onProgress` (which is synchronous and only reports state), this lets a
@@ -651,6 +663,8 @@ class OtaTransfer {
     final target = windowEnd + 1;
     // First op of this window: what a stalled node still needs starts here.
     var missing = windowStart + 1;
+    _lastHave = 0;
+    _progressAsks = 0;
     var stalledAsks = 0; // consecutive answers that showed no progress
     var consecutiveFailed = 0; // asks that got no answer at all, in a row
     var windowFailedAsks = 0;
@@ -685,6 +699,41 @@ class OtaTransfer {
           nextExpected: report.nextExpected,
           cleanWindow: answeredAsks == 1 && windowFailedAsks == 0,
         );
+      }
+      if (report.selective) {
+        // Progress is anything new arriving, applied or held: that is the
+        // tail of the window still landing, worth one more ask before
+        // re-sending into it.
+        final have = _heldCount(report, windowEnd);
+        if (report.nextExpected > missing || have > _lastHave) {
+          missing = report.nextExpected;
+          _lastHave = have;
+          stalledAsks = 0;
+          if (++_progressAsks <= maxReasks) continue;
+        }
+        _progressAsks = 0;
+        if (++rounds > maxResendRounds) break;
+        stalledAsks = 0;
+        // Only the gaps, oldest first: the node applies in order, so the
+        // first gap is the one that unblocks everything held behind it.
+        final gaps = <int>[
+          for (var seq = report.nextExpected;
+              seq <= windowEnd && seq <= wireOps.frames.length;
+              seq++)
+            if (!report.has(seq)) seq,
+        ];
+        // A selective round re-sends only the gaps, so scattered loss costs
+        // little; only a window mostly lost is treated as congestion.
+        if (gaps.length * 2 > windowEnd - windowStart) {
+          _shrinkWindow('window mostly lost');
+        }
+        for (final seq in gaps) {
+          _throwIfCancelled();
+          await _sendOp(wireOps.frames[seq - 1]);
+          _duplicateOps++;
+          retries++;
+        }
+        continue;
       }
       if (report.nextExpected > missing) {
         missing = report.nextExpected; // it committed more: it is catching up
@@ -774,6 +823,19 @@ class OtaTransfer {
     }
   }
 
+  /// Seqs of this window a selective report shows the node holding past its
+  /// gap.
+  int _heldCount(OtaReport report, int windowEnd) {
+    var n = 0;
+    for (var seq = report.nextExpected + 1; seq <= windowEnd; seq++) {
+      if (report.has(seq)) n++;
+    }
+    return n;
+  }
+
+  int _lastHave = 0;
+  int _progressAsks = 0;
+
   /// Send OP_ASK and wait for the corresponding OP_REPORT. Leaves [_lastReport]
   /// null when no report arrives within [askTimeout].
   Future<void> _ask() async {
@@ -785,7 +847,7 @@ class OtaTransfer {
     // _onPush) scopes it to the target.
     _askTag = null;
     _lastReport = null;
-    final ask = buildAsk();
+    final ask = selectiveAck ? buildAskSack() : buildAsk();
     final sent = await _sendOp(ask);
     _askTag = sent.tag;
     final wait = effectiveTimeout(askTimeout, sent.estTimeoutMs);

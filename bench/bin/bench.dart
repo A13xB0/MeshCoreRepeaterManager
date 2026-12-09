@@ -13,7 +13,7 @@
 //     --host 192.168.1.165 --port 5000 --password password \
 //     --contact XiaoS3 --env Xiao_S3_WIO_repeater_observer \
 //     --image /path/to/new.bin [--base /path/to/running.bin] [--path c0ff,c0c0] \
-//     [--no-adapt] --scenario all
+//     [--no-adapt] [--no-sack] --scenario all
 //
 // Scenarios (comma separated):
 //   probe     read `ota status`, `version`, radio params
@@ -89,6 +89,7 @@ class Bench {
     required this.spacingOverride,
     this.routePath = '',
     this.adaptivePacing = true,
+    this.selectiveAck = true,
   });
 
   final String host;
@@ -108,6 +109,11 @@ class Bench {
   /// AIMD window/pacing adaptation. `--no-adapt` pins the static policy
   /// window for before/after bench comparisons.
   final bool adaptivePacing;
+
+  /// Selective acks when the node advertises them. `--no-sack` forces
+  /// go-back-N for before/after bench comparisons.
+  final bool selectiveAck;
+  bool? _nodeSack;
 
   late TcpDeviceLink link;
   late CompanionClient client;
@@ -356,12 +362,18 @@ class Bench {
             '${delta.opCount} ops already written)');
         resumeFrom = next;
       }
+      if (_nodeSack == null) {
+        _nodeSack = (await nodeInfo())?.supportsSelectiveAck ?? false;
+        info('  selective acks: ${selectiveAck && _nodeSack! ? 'on' : 'off'}'
+            '${_nodeSack! ? '' : ' (node does not advertise them)'}');
+      }
       final engine = OtaTransfer(
         link: link,
         contact: target,
         contract: contract,
         ops: delta.ops,
         windowSize: windowSize,
+        selectiveAck: selectiveAck && _nodeSack!,
         askTimeout: askTimeout ?? const Duration(seconds: 10),
         maxRetriesPerWindow: maxRetries ?? 12,
         opSpacing: await spacingFor(),
@@ -881,6 +893,7 @@ Future<void> main(List<String> argv) async {
         : Duration(milliseconds: int.parse(args['spacing']!)),
     routePath: routePath,
     adaptivePacing: args['no-adapt'] == null,
+    selectiveAck: args['no-sack'] == null,
   );
 
   await b.connect();

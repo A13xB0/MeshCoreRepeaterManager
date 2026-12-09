@@ -2180,6 +2180,7 @@ class AppState extends ChangeNotifier {
           resumeFrom: resume?.nextExpected ?? 1,
           route: route,
           timing: transferTiming,
+          selectiveAck: nodeInfo?.supportsSelectiveAck ?? false,
           onProgress: (p) {
             progress = p;
             notifyListeners();

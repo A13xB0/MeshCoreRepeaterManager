@@ -59,7 +59,59 @@ class FakeOtaNode {
   final _lzParts = <int>[];
   int _lzOrig = 0;
 
+  /// Selective acks, as the firmware's `OTA_SACK_DEPTH`: 0 drops every op
+  /// past a gap (a node without `otaFeatSack`); above 0 the node holds ops up
+  /// to this many seqs ahead and answers `OP_ASK_SACK`.
+  int sackDepth = 0;
+  final _held = <int, Uint8List>{};
+  int asksSack = 0;
+
   List<Uint8List> handlePacket(Uint8List frame) {
+    final body = unwrapFrame(frame);
+    if (body == null) return const [];
+    final op = body[2];
+    if (op == otaOpAskSack) {
+      if (sackDepth == 0 || !stagingArmed || body.length != 3) return const [];
+      asksSack++;
+      _expect = _expect + commitPerAsk > _received
+          ? _received
+          : _expect + commitPerAsk;
+      var held = 0;
+      for (var i = 0; i < sackDepth && i < 32; i++) {
+        if (_held.containsKey(_expect + 1 + i)) held |= 1 << i;
+      }
+      return [
+        buildOp(otaOpSackReport, body: [
+          _expect & 0xFF,
+          (_expect >> 8) & 0xFF,
+          held & 0xFF,
+          (held >> 8) & 0xFF,
+          (held >> 16) & 0xFF,
+          (held >> 24) & 0xFF,
+          sackDepth,
+        ]),
+      ];
+    }
+    if (op == otaOpStart) _held.clear();
+    final stream = op == otaOpCopy ||
+        op == otaOpLiteral ||
+        op == otaOpLiteralZ ||
+        op == otaOpEnd;
+    if (sackDepth > 0 && stream && stagingArmed && body.length >= 5) {
+      final ahead = (body[3] | (body[4] << 8)) - _received;
+      if (ahead >= 1 && ahead <= sackDepth) {
+        _held[_received + ahead] = frame;
+        return const [];
+      }
+    }
+    final out = [..._handleInOrder(frame)];
+    while (stagingArmed && _held.containsKey(_received)) {
+      out.addAll(_handleInOrder(_held.remove(_received)!));
+    }
+    return out;
+  }
+
+  List<Uint8List> _handleInOrder(Uint8List frame) {
     final body = unwrapFrame(frame);
     if (body == null) {
       return const [];
@@ -309,6 +361,7 @@ class _Harness {
     Duration opSpacing = Duration.zero,
     Duration askTimeout = const Duration(milliseconds: 200),
     void Function(String)? onLog,
+    bool selectiveAck = false,
   }) {
     node.arm(
       size: target.length,
@@ -345,6 +398,7 @@ class _Harness {
       askSettle: Duration.zero,
       adaptivePacing: adaptivePacing,
       onLog: onLog,
+      selectiveAck: selectiveAck,
     );
   }
 }
@@ -479,6 +533,53 @@ void main() {
     expect(harness.node.state, FakeNodeState.ready);
     expect(harness.node.stagedImage, target);
     expect(result.retries, greaterThan(0));
+  });
+
+  group('selective acks', () {
+    Future<(TransferResult, _Harness)> lossy(
+        {required bool sack, int window = 12, int drop = 30}) async {
+      final harness = _Harness();
+      final base = Uint8List.fromList(
+          List<int>.generate(8192, (i) => (i * 13 + 5) & 0xFF));
+      final target = _mutate(base, Random(0x5AC4));
+      harness.wire(base: base, target: target, dropPercent: drop);
+      harness.node.sackDepth = sack ? 16 : 0;
+      final transfer = harness.makeTransfer(
+          target: target, base: base, windowSize: window, selectiveAck: sack);
+      final result = await transfer.run();
+      expect(harness.node.state, FakeNodeState.ready);
+      expect(harness.node.stagedImage, target);
+      return (result, harness);
+    }
+
+    test('a lossy route finishes with selective acks', () async {
+      final (result, harness) = await lossy(sack: true);
+      expect(harness.node.asksSack, greaterThan(0));
+      expect(harness.node.asks, 0, reason: 'only OP_ASK_SACK is sent');
+      expect(result.duplicateOps, greaterThan(0));
+    });
+
+    test('re-sends far less than go-back-N over the same loss', () async {
+      // Both adapt their window to the loss; both finish.
+      final (gbn, _) = await lossy(sack: false);
+      final (sack, _) = await lossy(sack: true);
+      // Same frames, same loss pattern: go-back-N re-sends the rest of the
+      // window behind every loss, selective acks only the losses.
+      expect(sack.duplicateOps, lessThan(gbn.duplicateOps ~/ 2),
+          reason: 'sack ${sack.duplicateOps} vs go-back-N ${gbn.duplicateOps}');
+    });
+
+    test('without the feature the node never answers, so it fails', () async {
+      final harness = _Harness();
+      final base =
+          Uint8List.fromList(List<int>.generate(4096, (i) => i & 0xFF));
+      final target = _mutate(base, Random(7));
+      harness.wire(base: base, target: target);
+      // sackDepth stays 0: a node without otaFeatSack drops OP_ASK_SACK.
+      final transfer =
+          harness.makeTransfer(target: target, base: base, selectiveAck: true);
+      await expectLater(transfer.run(), throwsA(isA<OtaTransferException>()));
+    });
   });
 
   test('wrong arm token: node stays idle and the transfer fails', () async {

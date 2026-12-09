@@ -12,6 +12,11 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
   install on an unrecognized repeater board, and which board a generic image
   is for, now list the boards alphabetically and carry a search bar. Typing
   narrows the list to the boards whose name contains the text, ignoring case.
+- **Selective acknowledgement over LoRa.** On a repeater that advertises it
+  (feature bit `0x100`, firmware with `OP_ASK_SACK`), the app asks which ops
+  arrived past a gap and re-sends only the ones that were lost, instead of
+  everything after the first loss. At 30% loss it re-sends about a third as
+  many frames as the adaptive go-back-N sender.
 
 ### Changed
 
