@@ -368,9 +368,29 @@ class Bench {
           await link.disconnect();
         } catch (_) {}
         await reconnect();
-        final next = await nextExpected();
+        // A lost answer is not a lost session: ask again, and before
+        // scrapping hours of staged ops, ask the node itself whether it is
+        // still staging. Only a node that says it is not has lost the session.
+        int? next;
+        for (var i = 0; i < linkAttempts && next == null; i++) {
+          next = await nextExpected();
+          if (next == null && i + 1 < linkAttempts) {
+            final wait = loginBackoff(i);
+            info('  position query lost (try ${i + 1}), next in '
+                '${wait.inSeconds} s');
+            await Future<void>.delayed(wait);
+          }
+        }
         if (next == null) {
-          info('  ! node did not report its position; aborting the session');
+          final st = await patiently('status', status);
+          // Ready is a finished, verified image: never scrap that either.
+          if (st?.state == OtaPhase.staging || st?.state == OtaPhase.ready) {
+            info('  ! node is still ${st!.state.name} but its position did '
+                'not come back; reconnecting again');
+            continue;
+          }
+          info('  ! node is no longer staging (${st?.state.name ?? 'no '
+              'status'}); aborting the session');
           await cli('ota abort');
           throw StateError('node lost its session');
         }
