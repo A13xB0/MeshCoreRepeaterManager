@@ -6,6 +6,13 @@ All notable changes to MeshCoreRepeaterManager are documented here. The format f
 
 ## [Unreleased]
 
+### Added
+
+- **Searchable, sorted board pickers.** The dialogs that ask which image to
+  install on an unrecognized repeater board, and which board a generic image
+  is for, now list the boards alphabetically and carry a search bar. Typing
+  narrows the list to the boards whose name contains the text, ignoring case.
+
 ### Changed
 
 - **LoRa transfers ease off under loss and speed back up when it clears.**
