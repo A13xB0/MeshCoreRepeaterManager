@@ -362,7 +362,9 @@ class Bench {
     TransferResult? result;
     for (var attempt = 0; result == null; attempt++) {
       if (attempt > 0) {
-        if (attempt > 6) throw StateError('link kept dropping; gave up');
+        // A day-long transfer over a lossy relay drops the link every few
+        // hours; each resume costs one window, so the cap is generous.
+        if (attempt > 24) throw StateError('link kept dropping; gave up');
         info('  ! link dropped mid-transfer — reconnecting and resuming');
         try {
           await link.disconnect();
