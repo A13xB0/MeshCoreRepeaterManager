@@ -2140,18 +2140,41 @@ class AppState extends ChangeNotifier {
           );
           throw const UpdatePausedException();
         }
-        // A genuine transfer failure still ends the staged session on a fresh
-        // attempt. A resume keeps it: the node has everything below
-        // next_expected, so the operator can reconnect and try again.
+        // Every failure this far in is the link giving out: asks unanswered,
+        // a window that never completed. The node still holds what it staged,
+        // so keep it unless the node itself says the session is over.
+        final why = e.message;
+        if (await _keepStagedAfterLinkLoss(
+          t: t,
+          image: image,
+          targetId: targetId,
+          frames: wireOps.frames,
+          version: version,
+          nextExpected: (progress?.opsApplied ?? 0) + 1,
+          why: why,
+        )) {
+          throw UpdateFlowException('transfer stopped: $why. $_keptHint');
+        }
         if (resume == null) await flow.abortQuietly(t);
         updatePhase = UpdatePhase.failed;
-        throw UpdateFlowException('transfer failed: ${e.message}');
+        throw UpdateFlowException('transfer failed: $why');
       }
       // A transport-layer failure (e.g. the companion's binary-request
       // timeout) throws something that is not an OtaTransferException; it must
       // still end the staged session and leave the UI in the failed state,
       // never stuck with a dead cancel button.
       catch (e) {
+        if (await _keepStagedAfterLinkLoss(
+          t: t,
+          image: image,
+          targetId: targetId,
+          frames: wireOps.frames,
+          version: version,
+          nextExpected: (progress?.opsApplied ?? 0) + 1,
+          why: '$e',
+        )) {
+          throw UpdateFlowException('transfer stopped: $e. $_keptHint');
+        }
         if (resume == null) await flow.abortQuietly(t);
         updatePhase = UpdatePhase.failed;
         log_('transfer failed: $e');
@@ -2274,6 +2297,51 @@ class AppState extends ChangeNotifier {
     updatePhase = UpdatePhase.idle;
     log_('paused: staged image kept; continue from the Connect screen');
     notifyListeners();
+  }
+
+  static const _keptHint = 'The repeater keeps what it has staged: '
+      'reconnect and continue from the Connect screen.';
+
+  /// After a transfer stops on the link, keeps the node's staged bytes and
+  /// saves the plan at the watermark it reached, so Continue picks up there.
+  ///
+  /// Over a lossy relay a stretch of lost asks is normal, and an update that
+  /// had run for hours used to be aborted by it, staged bytes and all. Only a
+  /// node that answers and says its session is over (no longer staging, or
+  /// staging with an error) is cleaned up as before: that is the node
+  /// refusing, not the link failing. No answer is the likely case on a
+  /// failing link, and is taken as "still staging"; the resume check on
+  /// reconnect is what proves it either way.
+  Future<bool> _keepStagedAfterLinkLoss({
+    required Contact t,
+    required Uint8List image,
+    required int targetId,
+    required List<Uint8List> frames,
+    required String version,
+    required int nextExpected,
+    required String why,
+  }) async {
+    final flow = _flow;
+    if (resumeStore == null || flow == null) return false;
+    final live = await flow.status(t);
+    if (!stagedWorthKeeping(live)) {
+      log_('the repeater ended its session (state=${live!.state.name} '
+          'err=${live.err}): nothing to keep');
+      return false;
+    }
+    await saveResumePlan(
+      t: t,
+      image: image,
+      targetId: targetId,
+      frames: frames,
+      version: version,
+      nextExpected: nextExpected,
+    );
+    updatePhase = UpdatePhase.failed;
+    log_('transfer stopped at op $nextExpected/${frames.length}: $why. '
+        '$_keptHint');
+    notifyListeners();
+    return true;
   }
 
   Future<void> _discardResumeRecord() async {
@@ -2833,3 +2901,11 @@ class OfflineVersion {
   /// the catalog is unavailable.
   final int totalAssets;
 }
+
+/// Whether a transfer that stopped on the link leaves staged bytes worth
+/// keeping, from the node's own `ota status` read just after ([live] null
+/// when it did not answer). Silence is the usual case on a failing link and
+/// keeps them; only a node that answers that it is no longer staging, or is
+/// staging with an error, has nothing left to resume.
+bool stagedWorthKeeping(OtaStatus? live) =>
+    live == null || (live.state == OtaPhase.staging && live.ok);
