@@ -197,7 +197,10 @@ class Bench {
     return reply.trim();
   }
 
-  Future<OtaStatus?> status() async => OtaStatus.parse(await cli('ota status'));
+  /// `ota status`, retried like a sign-in: it is read after every transfer,
+  /// and losing its answer must not fail a transfer that has already landed.
+  Future<OtaStatus?> status() async =>
+      OtaStatus.parse(await patiently('status', () => cli('ota status')));
 
   Future<void> waitRebootAndLogin({
     Duration timeout = const Duration(seconds: 150),
@@ -384,7 +387,7 @@ class Bench {
           }
         }
         if (next == null) {
-          final st = await patiently('status', status);
+          final st = await status();
           // Ready is a finished, verified image: never scrap that either.
           if (st?.state == OtaPhase.staging || st?.state == OtaPhase.ready) {
             info('  ! node is still ${st!.state.name} but its position did '
